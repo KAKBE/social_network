@@ -118,7 +118,7 @@ def test_friend_notification_job_survives_claim_loss(monkeypatch) -> None:
     assert read.json()["unread"] == 0
 
     client.put("/api/friends/anya/close", json={"close": True}, headers=lesha)
-    close = publish(client, lesha, "Близким", visibility="close")
+    publish(client, lesha, "Близким", visibility="close")
     close_run = run_worker("--once", "--worker", "close")
     assert "notifications=1" in close_run.stdout
     close_notes = client.get("/api/notifications", headers=anya).json()

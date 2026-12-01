@@ -19,7 +19,6 @@ import time
 from datetime import datetime
 
 import httpx
-
 from geocode_check import RAW, REQUIRED_HITS, ROOT, THRESHOLD_M, haversine_m, load_addresses
 
 YANDEX_URL = "https://geocode-maps.yandex.ru/v1"

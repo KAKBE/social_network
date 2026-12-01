@@ -10,8 +10,8 @@ from app.seed import (
     NETWORK,
     PHOTO_ROOT,
     STRANGERS,
-    author_post_counts,
     assign_posts,
+    author_post_counts,
     demo_friendships,
 )
 from app.seed_venues import NEIGHBORHOODS, VENUES

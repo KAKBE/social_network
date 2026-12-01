@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.db import SessionLocal
 from app.main import app
 from app.models import Friendship, PlaceList, Recommendation, User
-from app.seed import DEMO_PASSWORD, RECOMMENDATIONS_PER_FRIEND, FRIENDS, reset_and_seed
+from app.seed import DEMO_PASSWORD, FRIENDS, RECOMMENDATIONS_PER_FRIEND, reset_and_seed
 
 
 @pytest.fixture(scope="module")
