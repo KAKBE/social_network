@@ -1,8 +1,9 @@
 """Brings the schema to the latest migration, clears user data and loads the demo.
 
-Places are real Moscow venues. Each recommendation stores a photograph of that venue.
-Credits are in app/seed_photos/SOURCES.txt. Logins of the demo accounts stay stable
-because the tests and the trial script sign in with them.
+Places are real Moscow venues. One place has at most three comments, and the
+comments differ. Landmark photographs are credited in app/seed_photos/SOURCES.txt.
+Logins of the demo accounts stay stable because the tests and the trial script
+sign in with them.
 """
 
 import random
@@ -28,6 +29,7 @@ from app.models import (
     User,
 )
 from app.security import hash_password
+from app.seed_venues import VENUES
 
 DEMO_PASSWORD = "demo1234"
 # login, display name, surname, bio
@@ -42,6 +44,14 @@ FRIENDS = [
     ("kostya", "Костя", "Фролов", "Ищу места, где можно поесть и не спешить."),
     ("lena", "Лена", "Крылова", "Хожу в музеи по одному залу за раз."),
     ("timur", "Тимур", "Сафин", "Зову друзей туда, где можно посидеть на улице."),
+    ("nina", "Нина", "Орлова", "Записываю, где нормальный завтрак и есть розетка."),
+    ("gleb", "Глеб", "Морозов", "Хожу пешком и захожу в первую открытую дверь."),
+    ("vera", "Вера", "Ильина", "Люблю короткие выставки и длинный чай после них."),
+    ("artur", "Артур", "Седов", "Ищу места, где можно говорить не шёпотом."),
+    ("yana", "Яна", "Фомина", "Собираю кофейни, в которых не торопят."),
+    ("roman", "Роман", "Гусев", "Чаще зову на набережную, чем в ресторан."),
+    ("alina", "Алина", "Берестова", "Хожу в библиотеки и в ближайшую к ним булочную."),
+    ("kirill", "Кирилл", "Лапин", "Отмечаю дворы, где можно посидеть после пар."),
 ]
 STRANGERS = [
     ("stranger1", "Никита", "Егоров", "Друг Ани, с Лёшей не знаком."),
@@ -55,121 +65,31 @@ CIRCLE = [
     ("egor", "Егор", "Мишин", "Хожу на выставки после работы."),
     ("sofia", "Софья", "Громова", "Люблю парки, где можно долго разговаривать."),
 ]
+# Not friends with Lesha. Their posts stay off his map, but they know his friends.
+NETWORK = [
+    ("marina", "Марина", "Волкова", "Дружу с Аней и хожу по тем же кофейням."),
+    ("oleg", "Олег", "Белов", "Зову компанию туда, где можно сидеть на улице."),
+    ("dasha", "Даша", "Крылова", "Ищу тихие залы рядом с шумными улицами."),
+    ("ilya", "Илья", "Соколов", "Хожу на выставки по одному залу."),
+    ("tanya", "Таня", "Лебедева", "После музея всегда ищу суп, а не десерт."),
+    ("boris", "Борис", "Фролов", "Собираю места, где не включают громкую музыку."),
+    ("zoya", "Зоя", "Орлова", "Гуляю длинными маршрутами и редко сижу внутри."),
+    ("mark", "Марк", "Сафин", "Отмечаю дворы, в которые можно свернуть с Арбата."),
+    ("liza", "Лиза", "Седова", "Люблю библиотеки больше, чем кофейни с ноутбуками."),
+    ("pavel", "Павел", "Гусев", "Ищу обед, после которого ещё хочется идти пешком."),
+    ("sveta", "Света", "Фомина", "Хожу на Пятницкую и записываю, где не было очереди."),
+    ("denis", "Денис", "Лапин", "Зову друзей в места, которые нашёл случайно."),
+    ("nadya", "Надя", "Павлова", "Чаще сижу с Полиной, чем с большой компанией."),
+    ("ruslan", "Руслан", "Ильин", "Хожу по «Флакону» и редко выхожу в центр."),
+    ("mila", "Мила", "Берестова", "Собираю чайные, где можно просидеть до закрытия."),
+    ("anton", "Антон", "Егоров", "Друг Никиты. С Лёшей не знаком и не стремится."),
+]
 RECOMMENDATIONS_PER_FRIEND = 10
-RECOMMENDATIONS_PER_STRANGER = 10
+POSTS_PER_OTHER = 3
+RECOMMENDATIONS_PER_STRANGER = POSTS_PER_OTHER
 PUBLIC_PER_USER = 4
 PHOTO_ROOT = Path(__file__).resolve().parent / "seed_photos"
 AVATAR_ROOT = PHOTO_ROOT / "avatars"
-VENUES = [
-    {
-        "name": "Парк Горького",
-        "address": "Москва, ул. Крымский Вал, 9",
-        "lat": 55.7308,
-        "lon": 37.6027,
-        "category": "walk",
-        "photo": "gorky.jpg",
-        "text": "Вечером хорошо идти вдоль набережной и сесть у фонтана.",
-    },
-    {
-        "name": "Нескучный сад",
-        "address": "Москва, Ленинский проспект, 30",
-        "lat": 55.7183,
-        "lon": 37.5890,
-        "category": "walk",
-        "photo": "neskuchny.jpg",
-        "text": "Тихие аллеи, удобно гулять, когда в Парке Горького уже шумно.",
-    },
-    {
-        "name": "Патриаршие пруды",
-        "address": "Москва, Малая Бронная улица",
-        "lat": 55.7639,
-        "lon": 37.5923,
-        "category": "walk",
-        "photo": "patriarch.jpg",
-        "text": "Короткий круг вокруг пруда, потом можно зайти в кофейню рядом.",
-    },
-    {
-        "name": "Парк «Зарядье»",
-        "address": "Москва, ул. Варварка, 6",
-        "lat": 55.7510,
-        "lon": 37.6289,
-        "category": "walk",
-        "photo": "zaryadye.jpg",
-        "text": "Парящий мост и вид на реку. Лучше приходить до заката.",
-    },
-    {
-        "name": "Третьяковская галерея",
-        "address": "Москва, Лаврушинский переулок, 10",
-        "lat": 55.7414,
-        "lon": 37.6208,
-        "category": "meet",
-        "photo": "tretyakov.jpg",
-        "text": "Можно выбрать один-два зала и не пытаться обойти всё сразу.",
-    },
-    {
-        "name": "ГМИИ им. А. С. Пушкина",
-        "address": "Москва, ул. Волхонка, 12",
-        "lat": 55.7473,
-        "lon": 37.6052,
-        "category": "meet",
-        "photo": "pushkin.jpg",
-        "text": "Удобно встретиться у входа и пойти в залы, которые открыты в этот день.",
-    },
-    {
-        "name": "Музей «Гараж»",
-        "address": "Москва, ул. Крымский Вал, 9, стр. 32",
-        "lat": 55.7274,
-        "lon": 37.6016,
-        "category": "meet",
-        "photo": "garage.jpg",
-        "text": "Выставка смотрится за час, потом можно остаться в парке.",
-    },
-    {
-        "name": "Дом Пашкова",
-        "address": "Москва, ул. Воздвиженка, 3/5, стр. 1",
-        "lat": 55.7496,
-        "lon": 37.6086,
-        "category": "study",
-        "photo": "pashkov.jpg",
-        "text": "Красиво даже с улицы. Рядом тихо посидеть с конспектом.",
-    },
-    {
-        "name": "Российская государственная библиотека",
-        "address": "Москва, ул. Воздвиженка, 3/5",
-        "lat": 55.7517,
-        "lon": 37.6094,
-        "category": "study",
-        "photo": "rsl.jpg",
-        "text": "Если нужна тишина и розетка, лучше читать здесь, чем в кафе.",
-    },
-    {
-        "name": "Дизайн-завод «Флакон»",
-        "address": "Москва, ул. Большая Новодмитровская, 36",
-        "lat": 55.8046,
-        "lon": 37.5854,
-        "category": "study",
-        "photo": "flacon.jpg",
-        "text": "Можно работать во дворе и никуда не спешить.",
-    },
-    {
-        "name": "ВДНХ",
-        "address": "Москва, проспект Мира, 119",
-        "lat": 55.8263,
-        "lon": 37.6379,
-        "category": "walk",
-        "photo": "vdnh.jpg",
-        "text": "Встречаемся у главной арки и идём в ту сторону, где меньше людей.",
-    },
-    {
-        "name": "Кулинарная лавка братьев Караваевых",
-        "address": "Москва, ул. Большая Ордынка, 7",
-        "lat": 55.744733,
-        "lon": 37.624948,
-        "category": "food",
-        "photo": "karavaevy.jpg",
-        "text": "Берут пироги с собой и идут гулять к Третьяковке.",
-    },
-]
 
 
 def add_user(session: Session, username: str, display_name: str, surname: str, bio: str, password_hash: str) -> User:
@@ -217,11 +137,124 @@ def clear_seed_photos() -> None:
         directory.mkdir(parents=True, exist_ok=True)
 
 
-def add_recommendations(session: Session, rng: random.Random, author: User, start: int, count: int) -> None:
+def author_post_counts() -> list[int]:
+    visible = 1 + len(FRIENDS)
+    others = len(STRANGERS) + len(CIRCLE) + len(NETWORK)
+    return [RECOMMENDATIONS_PER_FRIEND] * visible + [POSTS_PER_OTHER] * others
+
+
+def demo_friendships() -> list[tuple[str, str]]:
+    """Undirected pairs. Anya and Sasha stay unconnected: a test depends on that."""
+    seen: set[tuple[str, str]] = set()
+    pairs: list[tuple[str, str]] = []
+
+    def add(left: str, right: str) -> None:
+        if left == right or {left, right} == {"anya", "sasha"}:
+            raise ValueError(f"такая дружба не нужна: {left} {right}")
+        key = tuple(sorted((left, right)))
+        if key in seen:
+            return
+        seen.add(key)
+        pairs.append((left, right))
+
+    for username, *_rest in FRIENDS:
+        add("lesha", username)
+    for left, right in (("ira", "lena"), ("kostya", "timur"), ("ira", "kostya"), ("lena", "timur")):
+        add(left, right)
+    add("stranger1", "anya")
+    add("stranger2", "sasha")
+    add("stranger3", "kristina")
+    add("stranger1", "stranger2")
+    add("stranger1", "stranger3")
+    add("stranger2", "stranger3")
+    add("vika", "anya")
+    add("vika", "stranger1")
+    add("vika", "ira")
+    add("polina", "sasha")
+    add("polina", "kristina")
+    add("polina", "kostya")
+    add("egor", "dima")
+    add("egor", "stranger3")
+    add("egor", "timur")
+    add("sofia", "masha")
+    add("sofia", "stranger2")
+    add("sofia", "lena")
+    add("vika", "polina")
+    add("egor", "sofia")
+    add("polina", "egor")
+    clusters = (
+        ("anya", "nina", "kristina", "vika", "marina", "oleg", "dasha"),
+        ("sasha", "masha", "timur", "sofia", "roman", "zoya", "mark"),
+        ("dima", "lena", "egor", "kirill", "ilya", "tanya"),
+        ("kostya", "ira", "yana", "pavel", "sveta", "denis"),
+        ("gleb", "vera", "artur", "alina", "boris", "liza"),
+        ("stranger1", "polina", "nadya", "ruslan", "mila", "anton"),
+    )
+    for cluster in clusters:
+        for index, username in enumerate(cluster):
+            add(username, cluster[(index + 1) % len(cluster)])
+            add(username, cluster[(index + 2) % len(cluster)])
+    for left, right in (
+        ("marina", "ilya"),
+        ("dasha", "zoya"),
+        ("pavel", "boris"),
+        ("sveta", "tanya"),
+        ("oleg", "ruslan"),
+        ("mark", "liza"),
+        ("denis", "anton"),
+        ("nadya", "kristina"),
+        ("mila", "vera"),
+        ("anton", "stranger3"),
+        ("boris", "kostya"),
+        ("liza", "alina"),
+    ):
+        add(left, right)
+    return pairs
+
+
+def post_assignments(
+    author_count: int, per_author: int, venues: list[dict], rng: random.Random
+) -> list[list[tuple[int, int]]]:
+    return assign_posts([per_author] * author_count, venues, rng)
+
+
+def assign_posts(counts: list[int], venues: list[dict], rng: random.Random) -> list[list[tuple[int, int]]]:
+    """Hand out (venue, text) pairs. A venue is used once before any venue is used twice."""
+    if any(len(venue["texts"]) > 3 or len(venue["photos"]) != len(venue["texts"]) for venue in venues):
+        raise ValueError("у места не больше трёх разных отзывов и столько же фото")
+    if any(len(set(venue["texts"])) != len(venue["texts"]) for venue in venues):
+        raise ValueError("отзывы одного места должны отличаться")
+    if any(len(set(venue["photos"])) != len(venue["photos"]) for venue in venues):
+        raise ValueError("фотографии одного места должны отличаться")
+    needed = sum(counts)
+    first = [(index, 0) for index in range(len(venues))]
+    extra = [
+        (index, text_index)
+        for index, venue in enumerate(venues)
+        for text_index in range(1, len(venue["texts"]))
+    ]
+    rng.shuffle(first)
+    rng.shuffle(extra)
+    slots = first + extra
+    if len(slots) < needed:
+        raise ValueError("не хватает мест для демо")
+    chosen = slots[:needed]
+    rng.shuffle(chosen)
+    chunks = []
+    cursor = 0
+    for count in counts:
+        chunks.append(chosen[cursor : cursor + count])
+        cursor += count
+    return chunks
+
+
+def add_recommendations(
+    session: Session, rng: random.Random, author: User, slots: list[tuple[int, int]]
+) -> None:
     now = datetime.now(UTC)
     directory = photo_directory()
-    for offset in range(count):
-        venue = VENUES[(start + offset) % len(VENUES)]
+    for offset, (venue_index, text_index) in enumerate(slots):
+        venue = VENUES[venue_index]
         place = Place(
             name=venue["name"],
             address=venue["address"],
@@ -243,7 +276,7 @@ def add_recommendations(session: Session, rng: random.Random, author: User, star
         recommendation = Recommendation(
             author_id=author.id,
             place_id=place.id,
-            text=venue["text"],
+            text=venue["texts"][text_index],
             category=venue["category"],
             visibility=visibility,
             created_at=created_at,
@@ -251,7 +284,8 @@ def add_recommendations(session: Session, rng: random.Random, author: User, star
         session.add(recommendation)
         session.flush()
         stored_name = f"{secrets.token_hex(16)}.jpg"
-        (directory / stored_name).write_bytes((PHOTO_ROOT / venue["photo"]).read_bytes())
+        photo_name = venue["photos"][text_index]
+        (directory / stored_name).write_bytes((PHOTO_ROOT / photo_name).read_bytes())
         session.add(RecommendationPhoto(recommendation_id=recommendation.id, stored_name=stored_name, position=0))
 
 
@@ -264,36 +298,16 @@ def seed(session: Session) -> None:
     strangers = [add_user(session, *row, password_hash) for row in STRANGERS]
     circle = [add_user(session, *row, password_hash) for row in CIRCLE]
 
-    for friend in friends:
-        befriend(session, main, friend)
-    # Anya and Sasha stay unconnected: a test signs in as Sasha and expects Anya's post to be hidden.
-    for left, right in ((5, 7), (6, 8), (5, 6), (7, 8)):
-        befriend(session, friends[left], friends[right])
-    for i, stranger in enumerate(strangers):
-        # Strangers are friends of each other and of one of Lesha's friends, but not of Lesha:
-        # friends-of-friends must stay invisible. stranger1 stays a friend of Anya.
-        befriend(session, stranger, friends[i % len(friends)])
-        for other in strangers[i + 1 :]:
-            befriend(session, stranger, other)
-    vika, polina, egor, sofia = circle
-    befriend(session, vika, friends[0])
-    befriend(session, vika, strangers[0])
-    befriend(session, vika, friends[5])
-    befriend(session, polina, friends[1])
-    befriend(session, polina, friends[2])
-    befriend(session, polina, friends[6])
-    befriend(session, egor, friends[3])
-    befriend(session, egor, strangers[2])
-    befriend(session, egor, friends[8])
-    befriend(session, sofia, friends[4])
-    befriend(session, sofia, strangers[1])
-    befriend(session, sofia, friends[7])
-    befriend(session, vika, polina)
-    befriend(session, egor, sofia)
-    befriend(session, polina, egor)
+    network = [add_user(session, *row, password_hash) for row in NETWORK]
+    # Anya and Sasha stay unconnected. stranger1 stays a friend of Anya, not of Lesha.
+    by_name = {user.username: user for user in (main, *friends, *strangers, *circle, *network)}
+    for left, right in demo_friendships():
+        befriend(session, by_name[left], by_name[right])
 
-    for index, author in enumerate([main, *friends, *strangers, *circle]):
-        add_recommendations(session, rng, author, index * 3, RECOMMENDATIONS_PER_FRIEND)
+    authors = [main, *friends, *strangers, *circle, *network]
+    plan = assign_posts(author_post_counts(), VENUES, rng)
+    for author, slots in zip(authors, plan, strict=True):
+        add_recommendations(session, rng, author, slots)
 
     session.add(PlaceList(owner_id=main.id, title="Учёба"))
     session.commit()
@@ -313,7 +327,7 @@ def reset_and_seed() -> None:
 if __name__ == "__main__":
     reset_and_seed()
     print(
-        f"Готово: {MAIN_USER[0]}, друзей {len(FRIENDS)}, знакомых {len(STRANGERS) + len(CIRCLE)}. "
-        f"У каждого {PUBLIC_PER_USER} поста для всех и {RECOMMENDATIONS_PER_FRIEND - PUBLIC_PER_USER} для друзей. "
+        f"Готово: {MAIN_USER[0]}, друзей {len(FRIENDS)}, ещё {len(STRANGERS) + len(CIRCLE) + len(NETWORK)}. "
+        f"У друзей Лёши по {RECOMMENDATIONS_PER_FRIEND} постов, у остальных по {POSTS_PER_OTHER}. "
         f"Пароль: {DEMO_PASSWORD}"
     )

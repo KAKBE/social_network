@@ -94,7 +94,12 @@ avatars/lesha.jpg, anya.jpg, sasha.jpg
 avatars/kristina.jpg, dima.jpg, masha.jpg, stranger1.jpg, stranger2.jpg, stranger3.jpg
   original drawn portraits made for this demo
 
-Older category photos, no longer attached to a venue:
+Category photos and the files in pool/ are freely licensed pictures of the same
+kind of place. They are not photographs of the named shop, and they are not
+copied from Yandex: those pictures belong to their authors. pool/CREDITS.txt
+lists the Commons file, license and artist for each pool image. A place is
+used at most three times. The three posts use three different photographs and
+three different comments.
 
 
 coffee.jpg
