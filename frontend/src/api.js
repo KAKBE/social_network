@@ -91,6 +91,7 @@ export const api = {
   config: () => request("GET", "/api/config"),
   login: (login, password) => request("POST", "/api/auth/login", { login, password }),
   register: (body) => request("POST", "/api/auth/register", body),
+  logout: () => request("POST", "/api/auth/logout"),
   me: () => request("GET", "/api/me"),
   updateMe: (body) => request("PATCH", "/api/me", body),
   changePassword: (body) => request("POST", "/api/me/password", body),

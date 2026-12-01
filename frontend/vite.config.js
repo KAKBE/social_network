@@ -5,6 +5,6 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     host: true,
-    proxy: { "/api": "http://localhost:8000" },
+    proxy: { "/api": { target: "http://localhost:8000", xfwd: true } },
   },
 });

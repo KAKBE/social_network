@@ -12,6 +12,7 @@ class Settings:
     geocoder_min_interval_s: float
     frontend_dist: str
     upload_dir: str
+    session_ttl_days: float
 
 
 def load_settings() -> Settings:
@@ -41,6 +42,7 @@ def load_settings() -> Settings:
             "UPLOAD_DIR",
             os.path.join(os.path.dirname(__file__), "..", "..", "uploads"),
         ),
+        session_ttl_days=float(os.getenv("SESSION_TTL_DAYS", "30")),
     )
 
 

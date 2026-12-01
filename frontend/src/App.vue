@@ -108,6 +108,7 @@ function flash(message) {
 function logout() {
   session += 1;
   if (!measured) measureThisLoad = false;
+  if (getToken()) api.logout().catch(() => {});
   setToken(null);
   user.value = null;
   loadError.value = "";

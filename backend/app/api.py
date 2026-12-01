@@ -1,16 +1,20 @@
 import csv
 import io
+import ipaddress
+import math
 import secrets
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, assert_never
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app import login_limit
 from app.config import settings
 from app.db import get_session
 from app.geocoding import GeocoderUnavailable, geocoder
@@ -84,12 +88,27 @@ router = APIRouter(prefix="/api")
 DbSession = Annotated[Session, Depends(get_session)]
 
 
-def current_user(session: DbSession, authorization: Annotated[str | None, Header()] = None) -> User:
+def session_cutoff():
+    return utcnow() - timedelta(days=settings.session_ttl_days)
+
+
+def current_auth(session: DbSession, authorization: Annotated[str | None, Header()] = None) -> AuthSession:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нужен вход")
     auth = session.get(AuthSession, authorization.removeprefix("Bearer "))
     if auth is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия не найдена")
+    if auth.created_at <= session_cutoff():
+        session.delete(auth)
+        session.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия истекла, войдите снова")
+    return auth
+
+
+CurrentAuth = Annotated[AuthSession, Depends(current_auth)]
+
+
+def current_user(auth: CurrentAuth, session: DbSession) -> User:
     user = session.get(User, auth.user_id)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Пользователь не найден")
@@ -97,6 +116,22 @@ def current_user(session: DbSession, authorization: Annotated[str | None, Header
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def client_address(request: Request) -> str:
+    """The peer address; behind the local Vite proxy, the address the proxy appended to X-Forwarded-For."""
+    peer = request.client.host if request.client else ""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded and is_loopback(peer):
+        return forwarded.split(",")[-1].strip()
+    return peer
+
+
+def is_loopback(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
 
 
 def friend_ids_subquery(user_id: int):
@@ -372,6 +407,9 @@ def client_config() -> ClientConfigOut:
 
 
 def issue_token(session: Session, user: User) -> TokenOut:
+    session.execute(
+        delete(AuthSession).where(AuthSession.user_id == user.id, AuthSession.created_at <= session_cutoff())
+    )
     token = new_token()
     session.add(AuthSession(token=token, user_id=user.id))
     session.commit()
@@ -409,12 +447,33 @@ def register(body: RegisterIn, session: DbSession) -> TokenOut:
     return issue_token(session, user)
 
 
+UNKNOWN_LOGIN_HASH = hash_password(secrets.token_urlsafe(16))
+
+
 @router.post("/auth/login")
-def login(body: LoginIn, session: DbSession) -> TokenOut:
+def login(body: LoginIn, request: Request, session: DbSession) -> TokenOut:
+    address = client_address(request)
+    wait_s = login_limit.retry_after(address, body.login)
+    if wait_s:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Слишком много попыток входа. Попробуйте через {math.ceil(wait_s / 60)} мин.",
+            headers={"Retry-After": str(wait_s)},
+        )
     user = session.scalar(select(User).where(User.login == body.login))
-    if user is None or not verify_password(body.password, user.password_hash):
+    # Unknown logins still pay for a hash so the response time does not reveal which logins exist.
+    stored = user.password_hash if user is not None else UNKNOWN_LOGIN_HASH
+    if not verify_password(body.password, stored) or user is None:
+        login_limit.record_failure(address, body.login)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
+    login_limit.forget(address, body.login)
     return issue_token(session, user)
+
+
+@router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(auth: CurrentAuth, session: DbSession) -> None:
+    session.delete(auth)
+    session.commit()
 
 
 @router.get("/me")
@@ -441,10 +500,11 @@ def update_me(body: ProfileUpdate, user: CurrentUser, session: DbSession) -> MeO
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
-def change_password(body: PasswordChangeIn, user: CurrentUser, session: DbSession) -> None:
+def change_password(body: PasswordChangeIn, auth: CurrentAuth, user: CurrentUser, session: DbSession) -> None:
     if not verify_password(body.current_password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный текущий пароль")
     user.password_hash = hash_password(body.password)
+    session.execute(delete(AuthSession).where(AuthSession.user_id == user.id, AuthSession.token != auth.token))
     session.commit()
 
 
@@ -1477,7 +1537,9 @@ PERF_COLUMNS = [
 
 
 @router.get("/perf.csv")
-def export_perf_samples(session: DbSession) -> Response:
+def export_perf_samples(request: Request, session: DbSession) -> Response:
+    if not is_loopback(client_address(request)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Выгрузка замеров доступна только с этого компьютера")
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(PERF_COLUMNS)

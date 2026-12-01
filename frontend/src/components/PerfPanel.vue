@@ -43,6 +43,9 @@ function stop() {
       <input v-model="name" placeholder="Название серии, например phone-wifi-1" />
       <button class="primary">Начать</button>
     </form>
-    <p class="small muted">Выгрузка всех замеров: <a href="/api/perf.csv" target="_blank">/api/perf.csv</a></p>
+    <p class="small muted">
+      Выгрузка всех замеров открывается на компьютере с сервером:
+      <a href="/api/perf.csv" target="_blank">/api/perf.csv</a>
+    </p>
   </div>
 </template>

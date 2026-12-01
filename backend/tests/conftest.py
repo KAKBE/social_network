@@ -7,10 +7,19 @@ os.environ.setdefault("UPLOAD_DIR", os.path.join(tempfile.gettempdir(), "posledu
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Imported after DATABASE_URL and sys.path are set: app.db reads the URL at import time.
+import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
+from app import login_limit  # noqa: E402
 from app.db import engine  # noqa: E402
 from app.migrations import upgrade_to_head  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def fresh_login_limit():
+    login_limit.reset()
+    yield
+    login_limit.reset()
 
 
 def pytest_configure(config):
