@@ -30,10 +30,12 @@ cd backend
 ## Проверки
 
 ```powershell
-cd backend; ..\.venv\Scripts\python -m pytest -q; cd ..       # нужна база posledu_test, её создаёт docker compose
+cd backend; ..\.venv\Scripts\python -m pytest -q; cd ..       # нужна база posledu_test
 .venv\Scripts\python -m ruff check backend checks
 cd frontend; npm run lint; npm test; npm run build
 ```
+
+База `posledu_test` создаётся скриптом `backend/initdb` при первом запуске контейнера с пустым томом. Если том уже был, создайте её вручную: `docker compose exec db createdb -U posledu posledu_test`.
 
 Те же проверки запускает GitHub Actions на каждый push в `main` и на каждый pull request (`.github/workflows/ci.yml`).
 
@@ -47,13 +49,17 @@ cd frontend; npm run lint; npm test; npm run build
 | `SESSION_TTL_DAYS` | `30`, после этого срока нужно войти заново |
 | `TILE_URL`, `TILE_ATTRIBUTION` | тайлы и подпись OpenStreetMap |
 | `GEOCODER_URL`, `GEOCODER_USER_AGENT` | Nominatim |
+| `GEOCODER_MIN_INTERVAL_S` | `1.0`, пауза между запросами к геокодеру |
 | `UPLOAD_DIR` | `uploads/` в корне репозитория |
+| `FRONTEND_DIST` | `frontend/dist`, собранный интерфейс |
+| `NOTIFY_LEASE_SECONDS` | `30`, сколько воркер держит задание уведомлений |
 
 Схема базы меняется только миграциями в `backend/migrations/versions`. Сервер не стартует, если база отстаёт от последней миграции: запустите `python -m app.seed` или `alembic upgrade head` в `backend/`.
 
 ## Структура
 
-- `backend/app` — API, модели, миграции, воркер уведомлений и демонстрационные данные.
+- `backend/app` — API (пакет `app/api`), модели, воркер уведомлений и демонстрационные данные.
+- `backend/migrations` — миграции Alembic.
 - `backend/tests` — тесты API на отдельной базе `posledu_test`.
 - `frontend/src` — интерфейс на Vue, рядом с модулями лежат их тесты `*.test.js`.
 - `checks` — скрипты проверок RAT: геокодирование и замеры скорости.

@@ -58,13 +58,10 @@ def register(body: RegisterIn, session: DbSession) -> TokenOut:
     return issue_token(session, user)
 
 
-UNKNOWN_LOGIN_HASH = hash_password(secrets.token_urlsafe(16))
-
-
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, session: DbSession) -> TokenOut:
     address = client_address(request)
-    wait_s = login_limit.retry_after(address, body.login)
+    wait_s = login_limit.reserve(address, body.login)
     if wait_s:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -72,10 +69,7 @@ def login(body: LoginIn, request: Request, session: DbSession) -> TokenOut:
             headers={"Retry-After": str(wait_s)},
         )
     user = session.scalar(select(User).where(User.login == body.login))
-    # Unknown logins still pay for a hash so the response time does not reveal which logins exist.
-    stored = user.password_hash if user is not None else UNKNOWN_LOGIN_HASH
-    if not verify_password(body.password, stored) or user is None:
-        login_limit.record_failure(address, body.login)
+    if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
     login_limit.forget(address, body.login)
     return issue_token(session, user)

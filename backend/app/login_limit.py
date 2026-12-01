@@ -1,6 +1,8 @@
 """Failed login attempts per client address and login, kept in process memory.
 
 The API runs as a single uvicorn process, so an in-memory window is enough for the prototype.
+An attempt is counted before the password is checked: parallel requests cannot all pass the check
+while the slow hash of the first one is still running.
 """
 
 import math
@@ -23,26 +25,22 @@ def _recent(key: tuple[str, str], now: float) -> deque[float]:
     stamps = _failures.get(key, deque())
     while stamps and now - stamps[0] >= WINDOW_S:
         stamps.popleft()
+    if not stamps:
+        _failures.pop(key, None)
     return stamps
 
 
-def retry_after(address: str, login: str, now: float | None = None) -> int:
-    """Seconds until the next attempt is allowed, 0 when it is allowed now."""
-    now = time.monotonic() if now is None else now
-    with _lock:
-        stamps = _recent(_key(address, login), now)
-        if len(stamps) < MAX_FAILURES:
-            return 0
-        return max(1, math.ceil(stamps[0] + WINDOW_S - now))
-
-
-def record_failure(address: str, login: str, now: float | None = None) -> None:
+def reserve(address: str, login: str, now: float | None = None) -> int:
+    """Count an attempt and return 0, or return the seconds to wait when the limit is reached."""
     now = time.monotonic() if now is None else now
     key = _key(address, login)
     with _lock:
         stamps = _recent(key, now)
+        if len(stamps) >= MAX_FAILURES:
+            return max(1, math.ceil(stamps[0] + WINDOW_S - now))
         stamps.append(now)
         _failures[key] = stamps
+        return 0
 
 
 def forget(address: str, login: str) -> None:

@@ -1,5 +1,6 @@
 """Session lifetime, server-side logout, failed login limit and the local-only perf export."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
@@ -96,9 +97,15 @@ def test_unknown_login_counts_as_a_failure_and_success_clears_the_count() -> Non
 
 def test_failures_expire_after_the_window() -> None:
     for step in range(login_limit.MAX_FAILURES):
-        login_limit.record_failure("1.2.3.4", "lesha", now=100.0 + step)
-    assert login_limit.retry_after("1.2.3.4", "lesha", now=105.0) == login_limit.WINDOW_S - 5
-    assert login_limit.retry_after("1.2.3.4", "lesha", now=100.0 + login_limit.WINDOW_S) == 0
+        assert login_limit.reserve("1.2.3.4", "lesha", now=100.0 + step) == 0
+    assert login_limit.reserve("1.2.3.4", "lesha", now=105.0) == login_limit.WINDOW_S - 5
+    assert login_limit.reserve("1.2.3.4", "lesha", now=100.0 + login_limit.WINDOW_S) == 0
+
+
+def test_parallel_attempts_cannot_pass_the_limit_together() -> None:
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        waits = list(pool.map(lambda _: login_limit.reserve("1.2.3.4", "anya"), range(40)))
+    assert waits.count(0) == login_limit.MAX_FAILURES
 
 
 def test_perf_export_is_only_served_to_this_computer() -> None:
@@ -111,6 +118,10 @@ def test_perf_export_is_only_served_to_this_computer() -> None:
     assert proxied_phone.status_code == 403
     proxied_local = local.get("/api/perf.csv", headers={"X-Forwarded-For": "::1"})
     assert proxied_local.status_code == 200
+    dual_stack = local.get("/api/perf.csv", headers={"X-Forwarded-For": "::ffff:127.0.0.1"})
+    assert dual_stack.status_code == 200
+    mapped_phone = local.get("/api/perf.csv", headers={"X-Forwarded-For": "::ffff:192.168.1.20"})
+    assert mapped_phone.status_code == 403
 
 
 def test_sessions_of_a_user_are_not_shared_across_users() -> None:

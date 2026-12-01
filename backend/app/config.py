@@ -42,8 +42,14 @@ def load_settings() -> Settings:
             "UPLOAD_DIR",
             os.path.join(os.path.dirname(__file__), "..", "..", "uploads"),
         ),
-        session_ttl_days=float(os.getenv("SESSION_TTL_DAYS", "30")),
+        session_ttl_days=positive(float(os.getenv("SESSION_TTL_DAYS", "30")), "SESSION_TTL_DAYS"),
     )
+
+
+def positive(value: float, name: str) -> float:
+    if value <= 0:
+        raise ValueError(f"{name} must be greater than zero, got {value}")
+    return value
 
 
 settings = load_settings()

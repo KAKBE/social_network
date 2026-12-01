@@ -55,6 +55,9 @@ def client_address(request: Request) -> str:
 
 def is_loopback(address: str) -> bool:
     try:
-        return ipaddress.ip_address(address).is_loopback
+        ip = ipaddress.ip_address(address)
     except ValueError:
         return False
+    # Python before 3.13 does not treat ::ffff:127.0.0.1 from a dual-stack listener as loopback.
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return (mapped or ip).is_loopback
