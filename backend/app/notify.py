@@ -2,8 +2,7 @@
 
 The recommendation and the job are written in one transaction by the API.
 A worker claims the job in a short transaction, then writes notifications only
-if it still owns the lease. app.api imports enqueue from here, so the visibility
-helper is imported inside recipient_ids, after api has finished loading.
+if it still owns the lease.
 """
 
 import os
@@ -14,6 +13,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.models import FriendNotification, Friendship, NotificationJob, Recommendation
+from app.visibility import recommendation_visible_to
 
 
 def lease_seconds() -> int:
@@ -95,8 +95,6 @@ def claim_job(session: Session, worker_id: str) -> NotificationJob | None:
 
 
 def recipient_ids(session: Session, recommendation_id: int) -> list[int]:
-    from app.api import recommendation_visible_to
-
     recommendation = session.get(Recommendation, recommendation_id)
     if recommendation is None:
         return []

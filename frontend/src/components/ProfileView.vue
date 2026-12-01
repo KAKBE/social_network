@@ -1,11 +1,16 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../api.js";
-import { PLACE_CATEGORIES, categoryLabel } from "../categories.js";
+import { PLACE_CATEGORIES } from "../categories.js";
 import { matchingGroup } from "../mapClusters.js";
+import { mutualLabel } from "../people.js";
 import { canOpenProfileMap, postsForChip } from "../profileMap.js";
+import CategoryTools from "./CategoryTools.vue";
+import FriendDirectory from "./FriendDirectory.vue";
+import FriendRail from "./FriendRail.vue";
 import MapSheet from "./MapSheet.vue";
 import MapView from "./MapView.vue";
+import ProfileEditForm from "./ProfileEditForm.vue";
 import RecommendationCard from "./RecommendationCard.vue";
 
 const props = defineProps({
@@ -30,21 +35,13 @@ const categoryBusy = ref(false);
 const customCategories = ref([]);
 const addingCategory = ref(false);
 const categoryName = ref("");
-const renamingCategory = ref(false);
-const categoryDraft = ref("");
 const editing = ref(false);
 const friendsOpen = ref(false);
 const listKind = ref("friends");
 const directory = ref([]);
-const friendQuery = ref("");
 const friendError = ref("");
 const friendsBusy = ref(false);
-const busy = ref(false);
 const answering = ref(false);
-const displayName = ref("");
-const surname = ref("");
-const username = ref("");
-const bio = ref("");
 const visibility = ref("everyone");
 const ownFace = ref("");
 const faces = ref({});
@@ -55,39 +52,6 @@ const faceUrls = {};
 const fullName = computed(() => [page.value?.display_name, page.value?.surname].filter(Boolean).join(" "));
 const letter = computed(() => (page.value?.display_name || "?").trim().charAt(0).toUpperCase());
 const shownFriends = computed(() => (page.value?.friends ?? []).slice(0, 6));
-const filteredFriends = computed(() => {
-  const term = friendQuery.value.trim().toLocaleLowerCase("ru-RU");
-  if (!term) return directory.value;
-  const bare = term.startsWith("@") ? term.slice(1) : term;
-  return directory.value.filter((person) => {
-    const name = personTitle(person).toLocaleLowerCase("ru-RU");
-    const username = person.username.toLocaleLowerCase("ru-RU");
-    return name.includes(term) || username.includes(bare);
-  });
-});
-
-const friendStatusText = {
-  self: "Это вы",
-  friend: "Друг",
-  outgoing: "Заявка отправлена",
-  incoming: "Хочет добавить вас",
-  none: "Не в друзьях",
-};
-
-function personTitle(person) {
-  return [person.display_name, person.surname].filter(Boolean).join(" ");
-}
-
-function friendStatus(person) {
-  if (person.relation === "friend" && person.is_close) return "Близкий друг";
-  return friendStatusText[person.relation] ?? "";
-}
-
-function mutualLabel(count) {
-  if (count === 1) return "1 общий";
-  if (count === 0) return "Нет общих";
-  return `${count} общих`;
-}
 const usedCategories = computed(() => {
   const builtins = PLACE_CATEGORIES.filter((item) =>
     posts.value.some((post) => post.category === item.id && post.status !== "draft"),
@@ -170,10 +134,6 @@ async function load() {
   page.value = profile;
   posts.value = recommendations;
   customCategories.value = nextCategories;
-  displayName.value = profile.display_name;
-  surname.value = profile.surname;
-  username.value = profile.username;
-  bio.value = profile.bio;
   visibility.value = nextVisibility;
   ownUrl = nextFace;
   ownFace.value = nextFace;
@@ -289,7 +249,6 @@ watch(
       showMap.value = false;
       editing.value = false;
       friendsOpen.value = false;
-      friendQuery.value = "";
       directory.value = [];
       friendSeq += 1;
     }
@@ -328,23 +287,12 @@ async function createCategory() {
   }
 }
 
-function startCategoryRename() {
-  renamingCategory.value = true;
-  categoryDraft.value = chip.value;
-}
-
-async function saveCategoryRename() {
-  const title = categoryDraft.value.trim();
-  if (!title || title === chip.value) {
-    renamingCategory.value = false;
-    return;
-  }
+async function saveCategoryRename(title) {
   error.value = "";
   categoryBusy.value = true;
   const previous = chip.value;
   try {
     const renamed = await api.renameCategory(previous, title);
-    renamingCategory.value = false;
     chip.value = renamed.title;
     await load();
     emit("managed");
@@ -400,24 +348,13 @@ async function onAvatar(event) {
   }
 }
 
-async function save() {
-  error.value = "";
-  busy.value = true;
+async function onProfileSaved(me) {
+  emit("saved", me);
+  editing.value = false;
   try {
-    const me = await api.updateMe({
-      display_name: displayName.value.trim(),
-      surname: surname.value.trim(),
-      username: username.value.trim(),
-      bio: bio.value,
-      profile_visibility: visibility.value,
-    });
-    emit("saved", me);
-    editing.value = false;
     await load();
   } catch (err) {
     error.value = err.message;
-  } finally {
-    busy.value = false;
   }
 }
 
@@ -447,7 +384,6 @@ function leave() {
     return;
   }
   friendsOpen.value = false;
-  friendQuery.value = "";
   root.value?.scrollTo?.(0, 0);
 }
 
@@ -455,7 +391,6 @@ async function openDirectory(kind) {
   const seq = ++friendSeq;
   listKind.value = kind;
   friendsOpen.value = true;
-  friendQuery.value = "";
   friendError.value = "";
   friendsBusy.value = true;
   root.value?.scrollTo?.(0, 0);
@@ -498,30 +433,17 @@ async function addFromList(person) {
   <section ref="root" class="page profile-page">
     <button class="link" @click="leave">Назад</button>
     <p v-if="error" class="error">{{ error }}</p>
-    <template v-if="friendsOpen">
-      <h2>{{ listKind === "mutual" ? "Общие друзья" : "Друзья" }}</h2>
-      <p class="muted">{{ page?.is_self ? "Ваш список" : fullName }}</p>
-      <label>Имя или username <input v-model="friendQuery" autocapitalize="none" maxlength="50" /></label>
-      <p v-if="friendError" class="error">{{ friendError }}</p>
-      <p v-else-if="friendsBusy" class="muted">Загрузка…</p>
-      <p v-else-if="!directory.length" class="muted">{{ listKind === "mutual" ? "Общих друзей нет." : "Друзей пока нет." }}</p>
-      <p v-else-if="!filteredFriends.length" class="muted">Никого не нашли</p>
-      <ul v-else class="friend-list">
-        <li v-for="person in filteredFriends" :key="person.public_id" class="friend-row">
-          <button type="button" class="friend-open" @click="emit('open-profile', person.public_id)">
-            <img v-if="faces[person.public_id]" class="avatar mini" :src="faces[person.public_id]" alt="" />
-            <span v-else class="avatar-letter mini">{{ person.display_name.trim().charAt(0).toUpperCase() }}</span>
-            <span class="friend-main">
-              <strong>{{ personTitle(person) }}</strong>
-              <span class="muted">@{{ person.username }}</span>
-              <span v-if="person.relation !== 'self'" class="muted">{{ mutualLabel(person.mutual_count) }}</span>
-            </span>
-          </button>
-          <button v-if="person.relation === 'none'" type="button" class="friend-add" @click="addFromList(person)">Добавить</button>
-          <span v-else class="friend-status">{{ friendStatus(person) }}</span>
-        </li>
-      </ul>
-    </template>
+    <FriendDirectory
+      v-if="friendsOpen"
+      :kind="listKind"
+      :owner="page?.is_self ? 'Ваш список' : fullName"
+      :people="directory"
+      :faces="faces"
+      :busy="friendsBusy"
+      :error="friendError"
+      @open="emit('open-profile', $event)"
+      @add="addFromList"
+    />
     <template v-else-if="page && page.public_id === publicId">
       <header class="profile-head">
         <label v-if="page.is_self" class="face-button">
@@ -556,51 +478,22 @@ async function addFromList(person) {
         </button>
       </div>
 
-      <form v-if="editing" class="stack" @submit.prevent="save">
-        <label>Имя <input v-model="displayName" maxlength="100" required /></label>
-        <label>Фамилия <input v-model="surname" maxlength="100" /></label>
-        <label>Юзертег <input v-model="username" autocapitalize="none" maxlength="50" required /></label>
-        <label>О себе <textarea v-model="bio" maxlength="500" rows="3"></textarea></label>
-        <label>
-          Кто видит описание и фото
-          <select v-model="visibility">
-            <option value="everyone">Все пользователи</option>
-            <option value="friends">Только друзья</option>
-          </select>
-        </label>
-        <button class="primary" :disabled="busy">Сохранить</button>
-      </form>
+      <ProfileEditForm
+        v-if="editing"
+        :page="page"
+        :visibility="visibility"
+        @saved="onProfileSaved"
+        @error="error = $event"
+      />
 
       <p v-if="page.friend_count !== null" class="profile-stats">
         <button class="link" @click="openFriends">{{ page.friend_count }} друзей</button>
       </p>
 
-      <div v-if="shownFriends.length" class="friend-rail">
-        <button
-          v-for="person in shownFriends"
-          :key="person.public_id"
-          class="friend-chip"
-          @click="emit('open-profile', person.public_id)"
-        >
-          <img v-if="faces[person.public_id]" class="avatar mini" :src="faces[person.public_id]" alt="" />
-          <span v-else class="avatar-letter mini">{{ person.display_name.trim().charAt(0).toUpperCase() }}</span>
-          <span>{{ person.display_name }}</span>
-        </button>
-      </div>
+      <FriendRail v-if="shownFriends.length" :people="shownFriends" :faces="faces" @open="emit('open-profile', $event)" />
       <div v-if="page.mutual_count" class="mutual">
         <button class="link" @click="openMutual">{{ mutualLabel(page.mutual_count) }}</button>
-        <div class="friend-rail">
-          <button
-            v-for="person in page.mutual"
-            :key="person.public_id"
-            class="friend-chip"
-            @click="emit('open-profile', person.public_id)"
-          >
-            <img v-if="faces[person.public_id]" class="avatar mini" :src="faces[person.public_id]" alt="" />
-            <span v-else class="avatar-letter mini">{{ person.display_name.trim().charAt(0).toUpperCase() }}</span>
-            <span>{{ person.display_name }}</span>
-          </button>
-        </div>
+        <FriendRail :people="page.mutual" :faces="faces" @open="emit('open-profile', $event)" />
       </div>
 
       <div class="section-head">
@@ -636,70 +529,19 @@ async function addFromList(person) {
         <input v-model="categoryName" maxlength="24" placeholder="Например, кофе" aria-label="Название категории" />
         <button class="primary" :disabled="categoryBusy">Добавить</button>
       </form>
-      <section v-if="page.is_self && (categoryPosts.length || isCustom)" class="category-tools">
-        <div class="list-head">
-          <h3 v-if="!renamingCategory">{{ categoryLabel(chip) }}</h3>
-          <form v-else class="search rename" @submit.prevent="saveCategoryRename">
-            <input v-model="categoryDraft" maxlength="24" aria-label="Новое название категории" />
-            <button type="submit" :disabled="categoryBusy">Сохранить</button>
-            <button type="button" class="link" @click="renamingCategory = false">Отмена</button>
-          </form>
-          <span class="count-pill">{{ categoryPosts.length }}</span>
-        </div>
-        <p class="muted">
-          <template v-if="categoryDraftCount">Черновиков {{ categoryDraftCount }}. </template>
-          <template v-if="categoryHidden">Скрыто, видите только вы. </template>
-          <template v-if="isCustom && !categoryPosts.length">Поставьте категорию при публикации или правке поста.</template>
-          <template v-else-if="isCustom">Категория останется на странице, пока вы её не удалите.</template>
-          <template v-else>Если постов не останется, категория пропадёт. Её снова можно поставить при правке поста.</template>
-        </p>
-        <div v-if="categoryPosts.length" class="segment" role="group" aria-label="Кто видит">
-          <button type="button" :class="{ active: categoryVisibility === 'self' }" @click="categoryVisibility = 'self'">Только я</button>
-          <button type="button" :class="{ active: categoryVisibility === 'friends' }" @click="categoryVisibility = 'friends'">Друзья</button>
-          <button type="button" :class="{ active: categoryVisibility === 'close' }" @click="categoryVisibility = 'close'">Близкие</button>
-          <button type="button" :class="{ active: categoryVisibility === 'everyone' }" @click="categoryVisibility = 'everyone'">Все</button>
-        </div>
-        <div class="actions">
-          <button
-            v-if="categoryPosts.length"
-            type="button"
-            class="primary"
-            :disabled="categoryBusy"
-            @click="runCategory({ action: 'visibility', visibility: categoryVisibility })"
-          >
-            Применить ко всем
-          </button>
-          <button
-            v-if="categoryPosts.length"
-            type="button"
-            :disabled="categoryBusy || categoryHidden"
-            @click="runCategory({ action: 'visibility', visibility: 'self' })"
-          >
-            Скрыть
-          </button>
-          <button v-if="isCustom && !renamingCategory" type="button" :disabled="categoryBusy" @click="startCategoryRename">
-            Переименовать
-          </button>
-          <button
-            v-if="!isCustom && categoryPosts.length"
-            type="button"
-            :disabled="categoryBusy"
-            @click="runCategory({ action: 'clear' }, `Убрать категорию «${categoryLabel(chip)}»? Посты останутся без категории.`)"
-          >
-            Убрать категорию
-          </button>
-          <button v-if="isCustom" type="button" :disabled="categoryBusy" @click="removeCustomCategory">Удалить категорию</button>
-          <button
-            v-if="categoryPosts.length"
-            type="button"
-            class="danger"
-            :disabled="categoryBusy"
-            @click="runCategory({ action: 'delete' }, `Удалить категорию «${categoryLabel(chip)}» вместе с ${categoryPosts.length} постами?`)"
-          >
-            Удалить с постами
-          </button>
-        </div>
-      </section>
+      <CategoryTools
+        v-if="page.is_self && (categoryPosts.length || isCustom)"
+        v-model:visibility="categoryVisibility"
+        :chip="chip"
+        :posts="categoryPosts"
+        :custom="isCustom"
+        :hidden="categoryHidden"
+        :draft-count="categoryDraftCount"
+        :busy="categoryBusy"
+        @rename="saveCategoryRename"
+        @remove="removeCustomCategory"
+        @run="runCategory"
+      />
       <button v-if="page.is_self && chip === 'all' && !posts.length" class="empty-feed" @click="emit('add')">
         Рекомендаций нет, но вы можете добавить свою
       </button>
