@@ -104,3 +104,43 @@ def publish_raw(client: TestClient, headers: dict[str, str], **extra):
         json={"name": "Нет", "lat": 55.7, "lon": 37.6, "text": "Нет", **extra},
         headers=headers,
     )
+
+
+def test_friend_directory_lists_name_status_and_mutual() -> None:
+    reset_and_seed()
+    client = api()
+    ada = register(client, "ada_list")
+    ben = register(client, "ben_list")
+    cyd = register(client, "cyd_list")
+    eve = register(client, "eve_list")
+    guest = register(client, "guest_list")
+    befriend("ada_list", "ben_list")
+    befriend("ada_list", "cyd_list")
+    befriend("ada_list", "eve_list")
+    befriend("ben_list", "cyd_list")
+    client.patch("/api/me", headers=cyd, json={"display_name": "Сида", "surname": "Общая"})
+    assert client.put("/api/friends/cyd_list/close", headers=ben, json={"close": True}).status_code == 204
+
+    ada_id = client.get("/api/me", headers=ada).json()["public_id"]
+    hidden = client.get(f"/api/users/{ada_id}/friends", headers=guest)
+    assert hidden.status_code == 404
+    assert hidden.json()["detail"] == "Список друзей скрыт"
+
+    found = client.get(f"/api/users/{ada_id}/friends", headers=ben)
+    assert found.status_code == 200, found.text
+    rows = found.json()
+    assert {item["username"] for item in rows} == {"ben_list", "cyd_list", "eve_list"}
+    by_name = {item["username"]: item for item in rows}
+    assert by_name["ben_list"]["relation"] == "self"
+    assert by_name["ben_list"]["mutual_count"] == 0
+    assert by_name["cyd_list"]["display_name"] == "Сида"
+    assert by_name["cyd_list"]["surname"] == "Общая"
+    assert by_name["cyd_list"]["relation"] == "friend"
+    assert by_name["cyd_list"]["is_close"] is True
+    assert by_name["cyd_list"]["mutual_count"] == 1
+    assert by_name["eve_list"]["relation"] == "none"
+    assert by_name["eve_list"]["mutual_count"] == 1
+
+    own = client.get(f"/api/users/{ada_id}/friends", headers=ada).json()
+    assert {item["username"] for item in own} == {"ben_list", "cyd_list", "eve_list"}
+    assert all(item["relation"] == "friend" for item in own)

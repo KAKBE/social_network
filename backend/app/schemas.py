@@ -91,6 +91,17 @@ class ProfilePerson(BaseModel):
     has_avatar: bool
 
 
+class FriendDirectoryItem(BaseModel):
+    public_id: uuid.UUID
+    username: str
+    display_name: str
+    surname: str = ""
+    has_avatar: bool
+    relation: Literal["self", "none", "outgoing", "incoming", "friend"]
+    is_close: bool = False
+    mutual_count: int = 0
+
+
 class ProfileOut(BaseModel):
     public_id: uuid.UUID
     username: str
@@ -111,6 +122,7 @@ class UserSearchOut(BaseModel):
     public_id: uuid.UUID
     username: str
     display_name: str
+    surname: str = ""
     relation: Literal["none", "outgoing", "incoming", "friend"]
     is_close: bool = False
 

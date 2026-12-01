@@ -8,6 +8,7 @@ const query = ref("");
 const results = ref([]);
 const error = ref("");
 const busy = ref(false);
+const searched = ref(false);
 
 const relationText = {
   none: "",
@@ -16,6 +17,10 @@ const relationText = {
   friend: "Уже в друзьях",
 };
 
+function personName(item) {
+  return [item.display_name, item.surname].filter(Boolean).join(" ");
+}
+
 async function search() {
   error.value = "";
   const term = query.value.trim();
@@ -23,8 +28,10 @@ async function search() {
   busy.value = true;
   try {
     results.value = await api.searchUsers(term);
+    searched.value = true;
   } catch (err) {
     results.value = [];
+    searched.value = false;
     error.value = err.message;
   } finally {
     busy.value = false;
@@ -65,14 +72,15 @@ async function addFriend(username) {
   <section class="page">
     <h2>Поиск</h2>
     <form class="stack" @submit.prevent="search">
-      <label>Username <input v-model="query" autocapitalize="none" maxlength="50" required /></label>
+      <label>Имя или username <input v-model="query" autocapitalize="none" maxlength="50" required /></label>
       <button class="primary" :disabled="busy">Найти</button>
     </form>
     <p v-if="error" class="error">{{ error }}</p>
+    <p v-else-if="searched && !results.length" class="muted">Никого не нашли</p>
 
     <article v-for="item in results" :key="item.public_id" class="card">
       <header class="card-head">
-        <button class="link" @click="emit('open-profile', item.public_id)">{{ item.display_name }}</button>
+        <button class="link" @click="emit('open-profile', item.public_id)">{{ personName(item) }}</button>
         <span class="muted small">@{{ item.username }}</span>
       </header>
       <p v-if="relationText[item.relation]" class="muted">{{ relationText[item.relation] }}</p>
