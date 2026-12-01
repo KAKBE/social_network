@@ -2,7 +2,9 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../api.js";
 import { PLACE_CATEGORIES, categoryLabel } from "../categories.js";
+import { matchingGroup } from "../mapClusters.js";
 import { canOpenProfileMap, postsForChip } from "../profileMap.js";
+import MapSheet from "./MapSheet.vue";
 import MapView from "./MapView.vue";
 import RecommendationCard from "./RecommendationCard.vue";
 
@@ -22,6 +24,7 @@ const posts = ref([]);
 const error = ref("");
 const chip = ref("all");
 const showMap = ref(false);
+const mapGroup = ref([]);
 const categoryVisibility = ref("friends");
 const categoryBusy = ref(false);
 const customCategories = ref([]);
@@ -30,7 +33,12 @@ const categoryName = ref("");
 const renamingCategory = ref(false);
 const categoryDraft = ref("");
 const editing = ref(false);
-const showAllFriends = ref(false);
+const friendsOpen = ref(false);
+const listKind = ref("friends");
+const directory = ref([]);
+const friendQuery = ref("");
+const friendError = ref("");
+const friendsBusy = ref(false);
 const busy = ref(false);
 const answering = ref(false);
 const displayName = ref("");
@@ -46,10 +54,40 @@ const faceUrls = {};
 
 const fullName = computed(() => [page.value?.display_name, page.value?.surname].filter(Boolean).join(" "));
 const letter = computed(() => (page.value?.display_name || "?").trim().charAt(0).toUpperCase());
-const shownFriends = computed(() => {
-  const friends = page.value?.friends ?? [];
-  return showAllFriends.value ? friends : friends.slice(0, 6);
+const shownFriends = computed(() => (page.value?.friends ?? []).slice(0, 6));
+const filteredFriends = computed(() => {
+  const term = friendQuery.value.trim().toLocaleLowerCase("ru-RU");
+  if (!term) return directory.value;
+  const bare = term.startsWith("@") ? term.slice(1) : term;
+  return directory.value.filter((person) => {
+    const name = personTitle(person).toLocaleLowerCase("ru-RU");
+    const username = person.username.toLocaleLowerCase("ru-RU");
+    return name.includes(term) || username.includes(bare);
+  });
 });
+
+const friendStatusText = {
+  self: "Это вы",
+  friend: "Друг",
+  outgoing: "Заявка отправлена",
+  incoming: "Хочет добавить вас",
+  none: "Не в друзьях",
+};
+
+function personTitle(person) {
+  return [person.display_name, person.surname].filter(Boolean).join(" ");
+}
+
+function friendStatus(person) {
+  if (person.relation === "friend" && person.is_close) return "Близкий друг";
+  return friendStatusText[person.relation] ?? "";
+}
+
+function mutualLabel(count) {
+  if (count === 1) return "1 общий";
+  if (count === 0) return "Нет общих";
+  return `${count} общих`;
+}
 const usedCategories = computed(() => {
   const builtins = PLACE_CATEGORIES.filter((item) =>
     posts.value.some((post) => post.category === item.id && post.status !== "draft"),
@@ -66,7 +104,6 @@ const isCustom = computed(
   () => page.value?.is_self && customCategories.value.some((item) => item.title === chip.value),
 );
 const hasDrafts = computed(() => posts.value.some((post) => post.status === "draft"));
-const publishedCount = computed(() => posts.value.filter((post) => post.status !== "draft").length);
 const visiblePosts = computed(() => postsForChip(posts.value, chip.value));
 const canMap = computed(() => canOpenProfileMap(posts.value, chip.value));
 const categoryPosts = computed(() => posts.value.filter((post) => post.category === chip.value));
@@ -93,6 +130,8 @@ async function loadFace(person, seq) {
 }
 
 let loadSeq = 0;
+let friendSeq = 0;
+const root = ref(null);
 
 async function load() {
   const seq = ++loadSeq;
@@ -140,6 +179,30 @@ async function load() {
   ownFace.value = nextFace;
   const people = [...profile.friends, ...profile.mutual];
   await Promise.all(people.map((person) => loadFace(person, seq).catch(() => {})));
+}
+
+function onProfileGroups(groups) {
+  if (!mapGroup.value.length) return;
+  const match = matchingGroup(
+    mapGroup.value,
+    groups.map((items) => ({ items })),
+  );
+  mapGroup.value = match ? match.items : [];
+}
+
+function openFromProfileMap(item) {
+  mapGroup.value = [];
+  emit("open", item);
+}
+
+function editFromProfileMap(item) {
+  mapGroup.value = [];
+  emit("edit", item);
+}
+
+function showProfilePlace(item) {
+  mapGroup.value = [];
+  emit("show-on-map", item);
 }
 
 watch(
@@ -195,6 +258,10 @@ watch(canMap, (allowed) => {
   if (!allowed) showMap.value = false;
 });
 
+watch(showMap, (shown) => {
+  if (!shown) mapGroup.value = [];
+});
+
 watch(posts, () => {
   if (chip.value === "all" || chip.value === "drafts") return;
   if (customCategories.value.some((item) => item.title === chip.value)) return;
@@ -212,13 +279,19 @@ watch(categoryPosts, (rows) => {
 watch(
   () => [props.publicId, props.active],
   ([id, active], previous) => {
-    if (!active) return;
+    if (!active) {
+      mapGroup.value = [];
+      return;
+    }
     if (!previous || previous[0] !== id) {
       answering.value = false;
       chip.value = "all";
       showMap.value = false;
       editing.value = false;
-      showAllFriends.value = false;
+      friendsOpen.value = false;
+      friendQuery.value = "";
+      directory.value = [];
+      friendSeq += 1;
     }
     load().catch((err) => {
       error.value = err.message;
@@ -367,13 +440,89 @@ async function toggleClose() {
     error.value = err.message;
   }
 }
+
+function leave() {
+  if (!friendsOpen.value) {
+    emit("back");
+    return;
+  }
+  friendsOpen.value = false;
+  friendQuery.value = "";
+  root.value?.scrollTo?.(0, 0);
+}
+
+async function openDirectory(kind) {
+  const seq = ++friendSeq;
+  listKind.value = kind;
+  friendsOpen.value = true;
+  friendQuery.value = "";
+  friendError.value = "";
+  friendsBusy.value = true;
+  root.value?.scrollTo?.(0, 0);
+  try {
+    const rows = await api.profileFriends(props.publicId);
+    if (seq !== friendSeq) return;
+    directory.value = kind === "mutual" ? rows.filter((person) => person.relation === "friend") : rows;
+    await Promise.all(directory.value.map((person) => loadFace(person, loadSeq).catch(() => {})));
+  } catch (err) {
+    if (seq !== friendSeq) return;
+    directory.value = [];
+    friendError.value = err.message;
+  } finally {
+    if (seq === friendSeq) friendsBusy.value = false;
+  }
+}
+
+function openFriends() {
+  return openDirectory("friends");
+}
+
+function openMutual() {
+  return openDirectory("mutual");
+}
+
+async function addFromList(person) {
+  friendError.value = "";
+  try {
+    await api.sendFriendRequest(person.username);
+    directory.value = directory.value.map((item) =>
+      item.username === person.username ? { ...item, relation: "outgoing" } : item,
+    );
+  } catch (err) {
+    friendError.value = err.message;
+  }
+}
 </script>
 
 <template>
-  <section class="page profile-page">
-    <button class="link" @click="emit('back')">Назад</button>
+  <section ref="root" class="page profile-page">
+    <button class="link" @click="leave">Назад</button>
     <p v-if="error" class="error">{{ error }}</p>
-    <template v-if="page && page.public_id === publicId">
+    <template v-if="friendsOpen">
+      <h2>{{ listKind === "mutual" ? "Общие друзья" : "Друзья" }}</h2>
+      <p class="muted">{{ page?.is_self ? "Ваш список" : fullName }}</p>
+      <label>Имя или username <input v-model="friendQuery" autocapitalize="none" maxlength="50" /></label>
+      <p v-if="friendError" class="error">{{ friendError }}</p>
+      <p v-else-if="friendsBusy" class="muted">Загрузка…</p>
+      <p v-else-if="!directory.length" class="muted">{{ listKind === "mutual" ? "Общих друзей нет." : "Друзей пока нет." }}</p>
+      <p v-else-if="!filteredFriends.length" class="muted">Никого не нашли</p>
+      <ul v-else class="friend-list">
+        <li v-for="person in filteredFriends" :key="person.public_id" class="friend-row">
+          <button type="button" class="friend-open" @click="emit('open-profile', person.public_id)">
+            <img v-if="faces[person.public_id]" class="avatar mini" :src="faces[person.public_id]" alt="" />
+            <span v-else class="avatar-letter mini">{{ person.display_name.trim().charAt(0).toUpperCase() }}</span>
+            <span class="friend-main">
+              <strong>{{ personTitle(person) }}</strong>
+              <span class="muted">@{{ person.username }}</span>
+              <span v-if="person.relation !== 'self'" class="muted">{{ mutualLabel(person.mutual_count) }}</span>
+            </span>
+          </button>
+          <button v-if="person.relation === 'none'" type="button" class="friend-add" @click="addFromList(person)">Добавить</button>
+          <span v-else class="friend-status">{{ friendStatus(person) }}</span>
+        </li>
+      </ul>
+    </template>
+    <template v-else-if="page && page.public_id === publicId">
       <header class="profile-head">
         <label v-if="page.is_self" class="face-button">
           <img v-if="ownFace" class="avatar profile-avatar" :src="ownFace" alt="Фото профиля" />
@@ -423,8 +572,7 @@ async function toggleClose() {
       </form>
 
       <p v-if="page.friend_count !== null" class="profile-stats">
-        <span>{{ publishedCount }} рек.</span>
-        <button class="link" @click="showAllFriends = true">{{ page.friend_count }} друзей</button>
+        <button class="link" @click="openFriends">{{ page.friend_count }} друзей</button>
       </p>
 
       <div v-if="shownFriends.length" class="friend-rail">
@@ -439,11 +587,8 @@ async function toggleClose() {
           <span>{{ person.display_name }}</span>
         </button>
       </div>
-      <button v-if="page.friends.length > 6" class="link" @click="showAllFriends = !showAllFriends">
-        {{ showAllFriends ? "Свернуть" : `Все ${page.friends.length}` }}
-      </button>
       <div v-if="page.mutual_count" class="mutual">
-        <p class="muted">{{ page.mutual_count }} общих</p>
+        <button class="link" @click="openMutual">{{ mutualLabel(page.mutual_count) }}</button>
         <div class="friend-rail">
           <button
             v-for="person in page.mutual"
@@ -459,7 +604,10 @@ async function toggleClose() {
       </div>
 
       <div class="section-head">
-        <h2>Рекомендации</h2>
+        <div class="section-title">
+          <h2>Рекомендации</h2>
+          <span class="muted">{{ visiblePosts.length }}</span>
+        </div>
         <div v-if="canMap" class="chips view-switch">
           <button type="button" class="chip" :class="{ active: !showMap }" @click="showMap = false">Список</button>
           <button type="button" class="chip" :class="{ active: showMap }" @click="showMap = true">Карта</button>
@@ -570,7 +718,21 @@ async function toggleClose() {
         :config="config"
         embedded
         fit
-        @open="emit('open', $event)"
+        :active="active"
+        @select="mapGroup = $event"
+        @groups="onProfileGroups"
+        @dismiss="mapGroup = []"
+      />
+      <MapSheet
+        v-if="active && showMap && mapGroup.length"
+        :items="mapGroup"
+        :lists="lists"
+        @close="mapGroup = []"
+        @open="openFromProfileMap"
+        @edit="editFromProfileMap"
+        @open-author="emit('open-profile', $event)"
+        @to-list="emit('to-list', $event)"
+        @show-on-map="showProfilePlace"
       />
       <template v-if="!showMap">
       <RecommendationCard

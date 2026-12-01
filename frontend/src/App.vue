@@ -2,11 +2,14 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, ApiError, getToken, sessionToken, setToken } from "./api.js";
 import { bellCount, bellLabel, replyTitle } from "./bell.js";
-import { friendRecommendations } from "./feedList.js";
+import { feedEmpty, filterRecommendations, filterSummary, peopleDirectory } from "./feedList.js";
 import { readStoredToken, screenFor, TOKEN_KEY } from "./session.js";
 import { getSeries, measureFirstRender } from "./perf.js";
 import LoginView from "./components/LoginView.vue";
 import MapView from "./components/MapView.vue";
+import MapSheet from "./components/MapSheet.vue";
+import { matchingGroup } from "./mapClusters.js";
+import FeedFilters from "./components/FeedFilters.vue";
 import RecommendationCard from "./components/RecommendationCard.vue";
 import AddView from "./components/AddView.vue";
 import ListsView from "./components/ListsView.vue";
@@ -30,21 +33,42 @@ let session = 0;
 const user = ref(null);
 const config = ref(null);
 const feed = ref([]);
-const cityFilter = ref("");
-const authorFilter = ref("");
+const seenIds = ref(new Set());
+const feedScope = ref("new");
+const feedCircle = ref("friends");
+const feedPerson = ref("");
 const appliedCity = ref("");
-const appliedAuthor = ref("");
-const shownFeed = computed(() =>
-  friendRecommendations(feed.value, { city: appliedCity.value, author: appliedAuthor.value }),
-);
 const friendOptions = ref([]);
+const feedPeople = computed(() => peopleDirectory(friendOptions.value, user.value));
+const closeUsernames = computed(() =>
+  friendOptions.value.filter((friend) => friend.is_close).map((friend) => friend.username),
+);
+const feedQuery = computed(() => ({
+  scope: feedScope.value,
+  circle: feedCircle.value,
+  person: feedPerson.value,
+  city: appliedCity.value,
+  seen: seenIds.value,
+  closeUsernames: closeUsernames.value,
+}));
+const shownFeed = computed(() => filterRecommendations(feed.value, feedQuery.value));
+const feedEmptyKind = computed(() => feedEmpty(feed.value, feedQuery.value));
+const feedSummary = computed(() => {
+  const person = feedPeople.value.find((item) => item.username === feedPerson.value);
+  return filterSummary(shownFeed.value.length, {
+    scope: feedScope.value,
+    circle: feedCircle.value,
+    personName: person?.displayName ?? "",
+    city: appliedCity.value,
+  });
+});
 const lists = ref([]);
 const tab = ref("map");
 const profileId = ref("");
 const profileReturn = ref("feed");
 const profileStack = ref([]);
 const openedFrom = ref("feed");
-const selected = ref(null);
+const mapGroup = ref([]);
 const opened = ref(null);
 const pendingPlace = ref(null);
 const focus = ref(null);
@@ -88,13 +112,14 @@ function logout() {
   user.value = null;
   loadError.value = "";
   feed.value = [];
+  seenIds.value = new Set();
   lists.value = [];
   friendOptions.value = [];
-  cityFilter.value = "";
-  authorFilter.value = "";
+  feedScope.value = "new";
+  feedCircle.value = "friends";
+  feedPerson.value = "";
   appliedCity.value = "";
-  appliedAuthor.value = "";
-  selected.value = null;
+  mapGroup.value = [];
   opened.value = null;
   pendingPlace.value = null;
   profileId.value = "";
@@ -170,11 +195,21 @@ async function load() {
   const stamp = ++session;
   loadError.value = "";
   try {
-    const [cfg, me, feedResponse, myLists] = await Promise.all([
+    const unseenPromise = api.feedUnseen().then(
+      (rows) => ({ ok: true, rows }),
+      () => ({ ok: false, rows: [] }),
+    );
+    const friendsPromise = api.friends().then(
+      (rows) => ({ ok: true, rows }),
+      () => ({ ok: false, rows: [] }),
+    );
+    const [cfg, me, feedResponse, myLists, unseenResult, friendsResult] = await Promise.all([
       api.config(),
       api.me(),
       api.feedWithTiming(),
       api.lists(),
+      unseenPromise,
+      friendsPromise,
     ]);
     if (stamp !== session) return;
     feedServerMs = feedResponse.serverMs;
@@ -182,9 +217,12 @@ async function load() {
     user.value = me;
     feed.value = feedResponse.data;
     lists.value = myLists;
+    if (unseenResult.ok) absorbSeen(feedResponse.data, unseenResult.rows);
+    else flash("Не удалось отличить непросмотренные посты");
+    if (friendsResult.ok) friendOptions.value = friendsResult.rows;
+    else flash("Не удалось загрузить друзей");
     await refreshNotes();
     if (stamp !== session) return;
-    if (tab.value === "feed") await loadFriendOptions();
   } catch (e) {
     if (stamp !== session) return;
     if (e instanceof ApiError && e.status === 401) logout();
@@ -219,10 +257,10 @@ function markDeciding(id, busy) {
 async function onProfileAnswer({ username, accept }) {
   if (profileAnswer.value || !username) return;
   profileAnswer.value = username;
-  const stamp = session;
   try {
     let request = requests.value.find((row) => row.username === username);
     if (!request) {
+      const stamp = session;
       const epoch = requestEpoch;
       const rows = await api.friendRequests();
       if (stamp !== session || !getToken() || epoch !== requestEpoch) return;
@@ -299,7 +337,9 @@ async function openNote(item) {
     const data = await api.readNotification(item.id);
     notes.value = data.items;
     unread.value = data.unread;
-    openRecommendation(await api.recommendation(item.recommendation_id));
+    const page = await api.recommendation(item.recommendation_id);
+    markSeen(page);
+    openRecommendation(page);
   } catch (e) {
     flash(e.message);
   }
@@ -405,8 +445,23 @@ function closeRecommendation() {
   tab.value = openedFrom.value || "feed";
 }
 
+function markSeen(item) {
+  if (!item || item.is_own || seenIds.value.has(item.id)) return;
+  const next = new Set(seenIds.value);
+  next.add(item.id);
+  seenIds.value = next;
+}
+
+function absorbSeen(rows, unseenRows) {
+  const fresh = new Set(unseenRows.map((item) => item.id));
+  const next = new Set(seenIds.value);
+  for (const item of rows) {
+    if (!item.is_own && !fresh.has(item.id)) next.add(item.id);
+  }
+  seenIds.value = next;
+}
+
 async function loadFriendOptions() {
-  if (friendOptions.value.length) return;
   const stamp = session;
   try {
     const friends = await api.friends();
@@ -418,24 +473,57 @@ async function loadFriendOptions() {
   }
 }
 
+function replaceMapGroup(rows) {
+  if (!mapGroup.value.length) return;
+  const next = mapGroup.value.map((item) => rows.find((row) => row.id === item.id));
+  mapGroup.value = next.every(Boolean) ? next : [];
+}
+
+function onMapGroups(groups) {
+  if (!mapGroup.value.length) return;
+  const match = matchingGroup(
+    mapGroup.value,
+    groups.map((items) => ({ items })),
+  );
+  mapGroup.value = match ? match.items : [];
+}
+
 watch(tab, (value) => {
-  if (value === "feed") loadFriendOptions();
+  if (value === "feed" || value === "map") loadFriendOptions();
+  if (value !== "map") mapGroup.value = [];
 });
 
-function applyFeedFilters() {
-  appliedCity.value = cityFilter.value.trim();
-  appliedAuthor.value = authorFilter.value;
+watch(shownFeed, (rows) => {
+  if (!mapGroup.value.length) return;
+  const ids = new Set(rows.map((item) => item.id));
+  if (!mapGroup.value.every((item) => ids.has(item.id))) mapGroup.value = [];
+});
+
+function patchFeedFilters(patch) {
+  if (patch.scope) feedScope.value = patch.scope;
+  if (patch.circle) feedCircle.value = patch.circle;
+  if ("person" in patch) feedPerson.value = patch.person;
+  if ("city" in patch) appliedCity.value = patch.city;
 }
 
 async function refreshFeed() {
+  const stamp = session;
   try {
-    const [response, myLists] = await Promise.all([api.feedWithTiming(), api.lists()]);
+    const [response, myLists, unseenResult] = await Promise.all([
+      api.feedWithTiming(),
+      api.lists(),
+      api.feedUnseen().then(
+        (rows) => ({ ok: true, rows }),
+        () => ({ ok: false, rows: [] }),
+      ),
+    ]);
+    if (stamp !== session) return;
     feed.value = response.data;
     lists.value = myLists;
-    if (selected.value) {
-      selected.value = feed.value.find((row) => row.id === selected.value.id) ?? null;
-    }
+    if (unseenResult.ok) absorbSeen(response.data, unseenResult.rows);
+    replaceMapGroup(shownFeed.value);
   } catch (e) {
+    if (stamp !== session) return;
     flash(e.message);
   }
 }
@@ -443,7 +531,7 @@ async function refreshFeed() {
 async function onLiked(item) {
   opened.value = item;
   feed.value = feed.value.map((row) => (row.id === item.id ? item : row));
-  if (selected.value?.id === item.id) selected.value = item;
+  mapGroup.value = mapGroup.value.map((row) => (row.id === item.id ? item : row));
   try {
     lists.value = await api.lists();
   } catch (e) {
@@ -453,7 +541,7 @@ async function onLiked(item) {
 
 async function onDeleted(id) {
   feed.value = feed.value.filter((row) => row.id !== id);
-  if (selected.value?.id === id) selected.value = null;
+  mapGroup.value = mapGroup.value.filter((row) => row.id !== id);
   if (opened.value?.id === id) opened.value = null;
   tab.value = "feed";
   try {
@@ -465,8 +553,14 @@ async function onDeleted(id) {
 }
 
 function showOnMap(place) {
-  const item = !place.limited && place.id ? feed.value.find((i) => i.place.id === place.id) : null;
-  selected.value = item ?? null;
+  const visible = shownFeed.value.some((item) => item.place?.id === place.id || (item.place?.lat === place.lat && item.place?.lon === place.lon));
+  if (!visible) {
+    feedScope.value = "all";
+    feedCircle.value = "map";
+    feedPerson.value = "";
+    appliedCity.value = "";
+  }
+  mapGroup.value = [];
   focus.value = { lat: place.lat, lon: place.lon, at: Date.now() };
   tab.value = "map";
 }
@@ -536,29 +630,59 @@ onUnmounted(() => {
     </header>
 
     <main class="content">
-      <section v-show="tab === 'map'" class="map-page">
-        <MapView
-          :items="feed"
-          :config="config"
-          :active="tab === 'map'"
-          :focus="focus"
-          @select="selected = $event"
-          @open="openRecommendation"
-          @rendered="onMapRendered"
-        />
-        <div v-if="selected" class="map-card">
-          <RecommendationCard
-            :key="selected.id"
-            :item="selected"
+      <section v-show="tab === 'map' || tab === 'feed'" class="browse">
+        <div v-show="tab === 'map'" class="map-page">
+          <MapView
+            :items="shownFeed"
+            :config="config"
+            :active="tab === 'map'"
+            :focus="focus"
+            @select="mapGroup = $event"
+            @groups="onMapGroups"
+            @dismiss="mapGroup = []"
+            @rendered="onMapRendered"
+          />
+          <MapSheet
+            v-if="tab === 'map' && mapGroup.length"
+            :items="mapGroup"
             :lists="lists"
-            closable
-            @to-list="openListPicker"
-            @open="openRecommendation(selected)"
-            @edit="openRecommendation(selected, true)"
+            @close="mapGroup = []"
+            @open="openRecommendation"
+            @edit="openRecommendation($event, true)"
             @open-author="openProfile"
-            @close="selected = null"
+            @to-list="openListPicker"
+            @show-on-map="showOnMap($event.place)"
           />
         </div>
+
+        <section v-show="tab === 'feed'" class="page" aria-label="Лента">
+          <template v-if="tab === 'feed'">
+            <RecommendationCard
+              v-for="item in shownFeed"
+              :key="item.id"
+              :item="item"
+              :lists="lists"
+              show-map-button
+              @to-list="openListPicker"
+              @open="openRecommendation(item)"
+              @edit="openRecommendation(item, true)"
+              @open-author="openProfile"
+              @show-on-map="showOnMap($event.place)"
+            />
+          </template>
+        </section>
+        <FeedFilters
+          :scope="feedScope"
+          :circle="feedCircle"
+          :person="feedPerson"
+          :city="appliedCity"
+          :people="feedPeople"
+          :summary="feedSummary"
+          :empty="feedEmptyKind"
+          @change="patchFeedFilters"
+          @add="tab = 'add'"
+          @opened="mapGroup = []"
+        />
       </section>
 
       <section v-show="tab === 'notifications'" class="page">
@@ -598,37 +722,6 @@ onUnmounted(() => {
         <p v-if="requests.length && !notes.length" class="muted">Новых мест нет.</p>
       </section>
 
-      <section v-show="tab === 'feed'" class="page">
-        <h2>Рекомендации друзей</h2>
-        <form class="search" @submit.prevent="applyFeedFilters">
-          <input v-model="cityFilter" maxlength="120" aria-label="Город" placeholder="Город" />
-          <select v-model="authorFilter" aria-label="Автор">
-            <option value="">Все авторы</option>
-            <option v-for="friend in friendOptions" :key="friend.id" :value="friend.username">
-              {{ friend.display_name }}
-            </option>
-          </select>
-          <button class="primary">Показать</button>
-        </form>
-        <template v-if="tab === 'feed'">
-          <button v-if="!shownFeed.length" class="link empty-feed" @click="tab = 'add'">
-            Рекомендаций нет, но вы можете добавить свою
-          </button>
-          <RecommendationCard
-            v-for="item in shownFeed"
-            :key="item.id"
-            :item="item"
-            :lists="lists"
-            show-map-button
-            @to-list="openListPicker"
-            @open="openRecommendation(item)"
-            @edit="openRecommendation(item, true)"
-            @open-author="openProfile"
-            @show-on-map="showOnMap($event.place)"
-          />
-        </template>
-      </section>
-
       <AddView v-show="tab === 'add'" :config="config" :lists="lists" :active="tab === 'add'" @created="onCreated" />
 
       <SearchView v-show="tab === 'search'" @open-profile="openProfile" />
@@ -662,6 +755,7 @@ onUnmounted(() => {
         :lists="lists"
         :edit-on-open="editOnOpen"
         @back="closeRecommendation"
+        @viewed="markSeen"
         @open-author="openProfile"
         @liked="onLiked"
         @deleted="onDeleted"

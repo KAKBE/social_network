@@ -66,6 +66,12 @@ defineProps({
       <circle cx="9" cy="10" r="1.4" fill="currentColor" />
       <path d="M4 15.5l4.2-3.2 3 2.2 2.4-1.8L20 16.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
     </g>
+    <g v-else-if="name === 'filter'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <path d="M4 7h16M4 12h16M4 17h16" />
+      <circle cx="9" cy="7" r="2.1" fill="currentColor" />
+      <circle cx="15" cy="12" r="2.1" fill="currentColor" />
+      <circle cx="8" cy="17" r="2.1" fill="currentColor" />
+    </g>
     <path
       v-else-if="name === 'trash'"
       d="M5 7h14M9 7V5h6v2M8 7l.7 12h6.6L16 7"

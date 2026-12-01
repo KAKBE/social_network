@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import L from "leaflet";
 import { afterPaint } from "../perf.js";
+import { CLUSTER_DISTANCE, clusterByDistance, clusterKind, placesLabel } from "../mapClusters.js";
 
 const props = defineProps({
   items: { type: Array, required: true },
@@ -11,51 +12,83 @@ const props = defineProps({
   embedded: { type: Boolean, default: false },
   fit: { type: Boolean, default: false },
 });
-const emit = defineEmits(["select", "open", "rendered"]);
+const emit = defineEmits(["select", "groups", "dismiss", "rendered"]);
 
-const MOSCOW_CENTER = [55.751, 37.618];
 const container = ref(null);
+const MOSCOW_CENTER = [55.751, 37.618];
 let map = null;
 let markersLayer = null;
+let suppressZoomDraw = false;
 
-function bubble(item) {
-  const root = document.createElement("div");
-  const place = document.createElement("strong");
-  place.textContent = item.place.name;
-  const author = document.createElement("div");
-  author.textContent = item.author.display_name;
-  const open = document.createElement("button");
-  open.type = "button";
-  open.textContent = "Открыть";
-  open.addEventListener("click", () => emit("open", item));
-  root.append(place, author, open);
-  return root;
+function markerIcon(group) {
+  const kind = clusterKind(group.items);
+  const count = group.items.length;
+  const clustered = count > 1;
+  const size = clustered ? CLUSTER_DISTANCE : 22;
+  return L.divIcon({
+    className: "map-pin-wrap",
+    html: `<div class="map-pin ${kind}${clustered ? " cluster" : ""}">${clustered ? `<span>${count}</span>` : ""}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  });
 }
 
 function drawMarkers(items) {
+  if (!map || !markersLayer) return;
   markersLayer.clearLayers();
-  for (const item of items) {
-    L.circleMarker([item.place.lat, item.place.lon], {
-      radius: 9,
-      weight: 2,
-      color: "#ffffff",
-      fillColor: item.is_own ? "#2f6fed" : "#c6f135",
-      fillOpacity: 1,
-    })
-      .bindPopup(bubble(item))
-      .addTo(markersLayer);
+  const zoom = map.getZoom();
+  const points = items.map((item) => {
+    const point = map.project([item.place.lat, item.place.lon], zoom);
+    return { x: point.x, y: point.y, item };
+  });
+  const groups = clusterByDistance(points, CLUSTER_DISTANCE);
+  for (const group of groups) {
+    const count = group.items.length;
+    const clustered = count > 1;
+    const marker = L.marker(map.unproject([group.x, group.y], zoom), {
+      icon: markerIcon(group),
+      keyboard: true,
+      title: clustered ? placesLabel(count) : group.items[0].place.name,
+    });
+    marker.on("click", (event) => {
+      L.DomEvent.stopPropagation(event);
+      emit("select", group.items);
+    });
+    marker.on("add", () => {
+      const element = marker.getElement();
+      if (!element) return;
+      element.setAttribute("role", "button");
+      element.setAttribute("aria-label", clustered ? placesLabel(count) : group.items[0].place.name);
+    });
+    marker.addTo(markersLayer);
   }
-  if (props.fit && items.length) {
-    const bounds = L.latLngBounds(items.map((item) => [item.place.lat, item.place.lon]));
-    map.fitBounds(bounds.pad(0.25), { maxZoom: 15, animate: false });
-  }
+  emit(
+    "groups",
+    groups.map((group) => group.items),
+  );
+}
+
+function fitToItems(items) {
+  if (!props.fit || !map || !items.length) return;
+  suppressZoomDraw = true;
+  map.fitBounds(
+    L.latLngBounds(items.map((item) => [item.place.lat, item.place.lon])).pad(0.25),
+    { maxZoom: 15, animate: false },
+  );
+  suppressZoomDraw = false;
+  drawMarkers(items);
 }
 
 onMounted(async () => {
   map = L.map(container.value, { zoomControl: false, attributionControl: false }).setView(MOSCOW_CENTER, 11);
   L.tileLayer(props.config.tile_url, { maxZoom: 19 }).addTo(map);
   markersLayer = L.layerGroup().addTo(map);
+  map.on("click", () => emit("dismiss"));
+  map.on("zoomend", () => {
+    if (!suppressZoomDraw) drawMarkers(props.items);
+  });
   drawMarkers(props.items);
+  fitToItems(props.items);
   await afterPaint();
   emit("rendered", props.items.length);
 });
@@ -64,12 +97,21 @@ onBeforeUnmount(() => map?.remove());
 
 watch(
   () => props.items,
-  (items) => map && drawMarkers(items),
+  (items) => {
+    drawMarkers(items);
+    fitToItems(items);
+  },
 );
 
 watch(
   () => props.active,
-  (active) => active && map && setTimeout(() => map.invalidateSize(), 0),
+  (active) => {
+    if (!active || !map) return;
+    setTimeout(() => {
+      map.invalidateSize();
+      drawMarkers(props.items);
+    }, 0);
+  },
 );
 
 watch(

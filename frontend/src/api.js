@@ -102,6 +102,7 @@ export const api = {
   avatarBlob: () => requestBlob("/api/me/avatar"),
   searchUsers: (q) => request("GET", `/api/users/search?q=${encodeURIComponent(q)}`),
   profile: (publicId) => request("GET", `/api/users/${publicId}`),
+  profileFriends: (publicId) => request("GET", `/api/users/${publicId}/friends`),
   profileRecommendations: (publicId, category = "") => {
     const params = new URLSearchParams();
     if (category) params.set("category", category);
@@ -120,6 +121,7 @@ export const api = {
   readFriendReply: (id) => request("POST", `/api/friend-replies/${id}/read`),
   setCloseFriend: (username, close) => request("PUT", `/api/friends/${encodeURIComponent(username)}/close`, { close }),
   feedWithTiming: () => send("GET", "/api/feed?limit=200"),
+  feedUnseen: () => request("GET", "/api/feed?limit=200&unseen=true"),
   recommendation: (id) => request("GET", `/api/recommendations/${id}`),
   updateRecommendation: (id, body) => request("PATCH", `/api/recommendations/${id}`, body),
   myCategories: () => request("GET", "/api/me/categories"),
