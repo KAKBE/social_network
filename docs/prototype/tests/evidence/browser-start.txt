@@ -1,0 +1,5 @@
+Фрагмент вывода первой попытки запустить браузер на хосте:
+browserType.launch: Target page, context or browser has been closed
+chrome-headless-shell: error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory
+
+Для повторного прогона использован Chromium внутри контейнера Playwright с системными библиотеками.

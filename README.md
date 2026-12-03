@@ -1,43 +1,59 @@
 # По Следу
 
-Социальная сеть рекомендаций мест: пользователь отмечает место на карте, пишет отзыв и видит, что советуют его друзья. Курсовой проект НИУ ВШЭ МИЭМ.
+Проект НИУ ВШЭ МИЭМ.
 
-Стек: FastAPI, SQLAlchemy, Alembic, PostgreSQL, Vue 3, Vite, Leaflet и карта OpenStreetMap. Уведомления создаёт отдельный процесс-воркер.
+"По Следу" помогает студентам и компаниям друзей выбрать место для встречи, прогулки или учёбы по советам знакомых. На карте можно открыть рекомендацию, узнать, кто и почему советует место, и сохранить его в свою подборку. Пользователь также может добавить место и выбрать, кто увидит рекомендацию.
 
-## Установка
+Интерфейс работает на Vue 3 и Leaflet. API на FastAPI хранит данные в PostgreSQL. Уведомления создаёт отдельный воркер.
 
-Нужны Python 3.12+, Node.js 22+ и Docker Desktop. Один раз после клонирования:
+[Порядок показа, тестовые данные и результаты проверок](docs/prototype/README.md).
 
-```powershell
+## Запуск версии для защиты
+
+Понадобятся Python 3.12 или новее с модулем venv, Node.js 22 с npm (для Vite 8 — версия 22.12 или новее в ветке 22), Docker с Compose v2 и браузер. Нужен доступ к реестрам зависимостей при установке и к OpenStreetMap и Nominatim для подложки карты и поиска адресов. На компьютере должны быть свободны порты `5432` и `8000`.
+
+`app.seed` применяет миграции и заполняет локальную базу демонстрационными данными. Команда очищает пользовательские данные и ранее загруженные фото в выбранной базе и каталоге загрузок. Запускайте её на отдельном демонстрационном стенде.
+
+Из корня репозитория в PowerShell:
+```bash
 python -m venv .venv
 .venv\Scripts\python -m pip install -r backend\requirements-dev.txt
-cd frontend; npm install; cd ..
-```
-
-## Запуск
-
-```powershell
-docker compose up -d                                  # PostgreSQL и воркер уведомлений
+npm --prefix frontend ci
+npm --prefix frontend run build
+docker compose up -d --wait db
 cd backend
-..\.venv\Scripts\python -m app.seed                   # миграции и демонстрационные данные
-..\.venv\Scripts\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+..\.venv\Scripts\python -m app.seed
+cd ..
+docker compose up -d worker
+cd backend
+..\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+В Bash на Linux или macOS:
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements-dev.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+docker compose up -d --wait db
+(cd backend && ../.venv/bin/python -m app.seed)
+docker compose up -d worker
+cd backend
+../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Во втором терминале запустите интерфейс: `cd frontend; npm run dev`, затем откройте http://localhost:5173. Без Vite сервер на порту 8000 сам отдаёт собранный интерфейс после `npm run build`.
+Откройте [http://localhost:8000](http://localhost:8000) и войдите как lesha с паролем demo1234. Откроется карта. Сервер отдаёт собранный интерфейс из frontend/dist. Спецификация API доступна по [http://localhost:8000/docs](http://localhost:8000/docs).
 
-Вход: логин `lesha`, пароль `demo1234`. Остальные демонстрационные пользователи перечислены на экране входа.
+Для разработки можно запустить `npm --prefix frontend run dev` в отдельном терминале и открыть [http://localhost:5173](http://localhost:5173). Vite передаёт запросы `/api` запущенному серверу на порту `8000`.
 
 ## Проверки
-
-```powershell
-cd backend; ..\.venv\Scripts\python -m pytest -q; cd ..       # нужна база posledu_test
+```bash
+cd backend; ..\.venv\Scripts\python -m pytest -q; cd .. # нужна база posledu_test
 .venv\Scripts\python -m ruff check backend checks
 cd frontend; npm run lint; npm test; npm run build
 ```
-
 База `posledu_test` создаётся скриптом `backend/initdb` при первом запуске контейнера с пустым томом. Если том уже был, создайте её вручную: `docker compose exec db createdb -U posledu posledu_test`.
 
-Те же проверки запускает GitHub Actions на каждый push в `main` и на каждый pull request (`.github/workflows/ci.yml`).
+Те же проверки запускает GitHub Actions на каждый push в main и на каждый pull request (`.github/workflows/ci.yml`).
 
 ## Настройки
 
@@ -49,10 +65,10 @@ cd frontend; npm run lint; npm test; npm run build
 | `SESSION_TTL_DAYS` | `30`, после этого срока нужно войти заново |
 | `TILE_URL`, `TILE_ATTRIBUTION` | тайлы и подпись OpenStreetMap |
 | `GEOCODER_URL`, `GEOCODER_USER_AGENT` | Nominatim |
-| `GEOCODER_MIN_INTERVAL_S` | `1.0`, пауза между запросами к геокодеру |
+| `GEOCODER_MIN_INTERVAL_S` | 1.0, пауза между запросами к геокодеру |
 | `UPLOAD_DIR` | `uploads/` в корне репозитория |
 | `FRONTEND_DIST` | `frontend/dist`, собранный интерфейс |
-| `NOTIFY_LEASE_SECONDS` | `30`, сколько воркер держит задание уведомлений |
+| `NOTIFY_LEASE_SECONDS` | 30, сколько воркер держит задание уведомлений |
 
 Схема базы меняется только миграциями в `backend/migrations/versions`. Сервер не стартует, если база отстаёт от последней миграции: запустите `python -m app.seed` или `alembic upgrade head` в `backend/`.
 
@@ -60,7 +76,7 @@ cd frontend; npm run lint; npm test; npm run build
 
 - `backend/app` — API (пакет `app/api`), модели, воркер уведомлений и демонстрационные данные.
 - `backend/migrations` — миграции Alembic.
-- `backend/tests` — тесты API на отдельной базе `posledu_test`.
+- `backend/tests` — тесты API на отдельной базе posledu_test.
 - `frontend/src` — интерфейс на Vue, рядом с модулями лежат их тесты `*.test.js`.
 - `checks` — скрипты проверок RAT: геокодирование и замеры скорости.
 - `docs` — документы курсового проекта.

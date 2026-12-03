@@ -1,0 +1,2 @@
+T-05 публикация и доступ {"created":201,"id":251,"place":{"id":251,"name":"Проверочное место","address":"","lat":55.75,"lon":37.6,"city":""},"anya":{"inFeed":true,"card":200},"stranger1":{"inFeed":false,"card":404}}
+Воркер на стенде {"place":"Проверочное место","recipient":"anya","rec":251,"outsider":false,"author":false}

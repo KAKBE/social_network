@@ -1,0 +1,22 @@
+flowchart LR
+    subgraph host["Локальный компьютер"]
+        browser["Браузер · Vue 3 и Leaflet"]
+        api["Процесс Uvicorn · FastAPI :8000<br/>Отдаёт frontend/dist"]
+        media[("Локальный каталог uploads")]
+        subgraph compose["Docker Compose"]
+            db[("PostgreSQL 16 · db:5432")]
+            worker["Python · app.worker"]
+        end
+        volume[("Том pgdata")]
+    end
+
+    tiles["OpenStreetMap Tiles"]
+    geo["Nominatim"]
+
+    browser -->|"HTTP localhost:8000"| api
+    browser -->|"HTTPS · подложка"| tiles
+    api -->|"HTTPS · геокодирование"| geo
+    api -->|"TCP localhost:5432 · опубликованный порт"| db
+    api -->|"Файловая система"| media
+    worker -->|"TCP db:5432 · сеть Compose"| db
+    db -->|"Данные PostgreSQL"| volume

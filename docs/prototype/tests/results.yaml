@@ -1,0 +1,298 @@
+scenario_map: ../usm.yaml
+cases:
+  - id: T-01
+    title: Место друга сохраняется с карты и открывается после перезагрузки
+    scenario_id: S-01
+    feature_ids: [US-01, US-03, US-04, US-07]
+    kind: normal
+    method: ui
+    preconditions:
+      - Выполнено демонстрационное наполнение. В профиле браузера нет сессии, «Учёба» пуста.
+    inputs: {логин: lesha, пароль: demo1234, место_в_записанном_прогоне: ABC Coffee Roasters, автор_в_записанном_прогоне: Кирилл, подборка: Учёба}
+    steps:
+      - action: Открыть приложение и войти как lesha.
+        expected: Открывается карта с метками и кластерами.
+      - action: Нажать на метку или кластер и выбрать карточку друга в разделе «Друзей».
+        expected: Видны название места, автор и текст рекомендации.
+      - action: Нажать значок «В избранное», выбрать «Учёба» и нажать «Добавить».
+        expected: Выбранное место появляется в «Учёба».
+      - action: Обновить страницу, открыть «Избранное» и нажать строку того же места.
+        expected: Запись осталась в «Учёба». Открывается карта, центрированная на сохранённой точке.
+  - id: T-02
+    title: Сохранённое место остаётся после скрытия и удаления рекомендации
+    scenario_id: S-01
+    feature_ids: [US-07]
+    kind: edge
+    method: api
+    preconditions:
+      - На отдельной тестовой базе выполнено начальное наполнение. Аня и Лёша дружат.
+    inputs: {автор: anya, читатель: lesha, место: Тихая кофейня, адрес: 'Москва, переулок', lat: 55.76, lon: 37.62, подборка: Учёба}
+    steps:
+      - action: Аня публикует «Тихая кофейня», Лёша добавляет место в «Учёба» через POST /api/lists/{list_id}/places.
+        expected: Запрос сохранения возвращает 200. В подборке указано название места.
+      - action: В тестовой базе сменить видимость рекомендации на «Близкие друзья», изменить исходное название и адрес. Под Лёшей заново запросить избранное и карточку.
+        expected: В подборке сохранены исходное название и координаты с limited=true. Карточка возвращает 404.
+      - action: Удалить исходное место из тестовой базы. Под Лёшей снова запросить избранное.
+        expected: Копия места всё ещё находится в «Учёба».
+  - id: T-03
+    title: Гость создаёт аккаунт и входит под ним
+    scenario_id: S-02
+    feature_ids: [US-01]
+    kind: normal
+    method: api
+    preconditions:
+      - В тестовой базе свободны логин и username new_user.
+    inputs: {логин: new_user, username: new_user, никнейм: Новый, пароль: 'Correct-horse1'}
+    steps:
+      - action: Отправить POST /api/auth/register с тестовыми данными.
+        expected: Ответ 201 с токеном.
+      - action: С токеном запросить GET /api/me, затем войти через POST /api/auth/login.
+        expected: Профиль показывает username new_user и никнейм «Новый». Повторный вход возвращает 200.
+      - action: Повторить регистрацию с тем же логином и другим username.
+        expected: Ответ 409. Второй аккаунт с тем же логином создать нельзя.
+  - id: T-04
+    title: Дружба появляется после принятия заявки
+    scenario_id: S-02
+    feature_ids: [US-02]
+    kind: normal
+    method: api
+    preconditions:
+      - В тестовой базе созданы два отдельных аккаунта без дружбы и заявок.
+    inputs: {отправитель: friend_guest, получатель: friend_owner, поисковый_запрос: friend_ow}
+    steps:
+      - action: Отправить GET /api/users/search с q=friend_ow от имени friend_guest.
+        expected: Ответ 200, найден профиль с username friend_owner.
+      - action: Отправить заявку через POST /api/friend-requests и проверить входящие заявки получателя.
+        expected: Заявка создана с 201. В списке входящих есть friend_guest. Подтверждённой дружбы ещё нет.
+      - action: Принять повторно отправленную заявку из аккаунта friend_owner после отклонения первой. Открыть профиль friend_owner в сессии friend_guest.
+        expected: При принятии ответ 204. У профиля появляется связь friend и открывается поле bio.
+  - id: T-05
+    title: Публикация с координатами видна другу и скрыта от постороннего
+    scenario_id: S-03
+    feature_ids: [US-06, US-10]
+    kind: normal
+    method: api
+    preconditions:
+      - В базе есть демонстрационные отношения между Лёшей, Аней и stranger1.
+    inputs: {автор: lesha, друг: anya, посторонний: stranger1, название: Проверочное место, текст: Проверка доступа, lat: 55.75, lon: 37.6, видимость: friends}
+    steps:
+      - action: От имени Лёши отправить POST /api/recommendations с координатами без адреса и видимостью для друзей.
+        expected: Ответ 201 с идентификатором рекомендации.
+      - action: Под Аней открыть ленту и запросить карточку этого идентификатора.
+        expected: Рекомендация есть в выдаче ленты. Прямое чтение карточки сессией друга возвращает 200.
+      - action: Под stranger1 открыть ленту и запросить карточку того же идентификатора.
+        expected: Рекомендации нет в выдаче. Прямое чтение карточки возвращает 404.
+  - id: T-06
+    title: Геокодирование через адаптер и сохранение исправленной точки
+    scenario_id: S-03
+    feature_ids: [US-09, US-10]
+    kind: normal
+    method: api
+    preconditions:
+      - Лёша вошёл. Клиент внешнего геокодера подменён в pytest фиксированным ответом.
+    inputs: {запрос: Москва точка, ответ: 'Москва, новая', lat: 55.75, lon: 37.62, исправленное_место: Место, адрес_для_публикации: Москва, lat_публикации: 55.75, lon_публикации: 37.6}
+    steps:
+      - action: Отправить POST /api/geocode с «Москва точка» при старой записи кэша без города.
+        expected: Ответ 200, cached=false, у нового варианта город «Москва».
+      - action: Отдельно создать рекомендацию с адресом и исправленными координатами с флагом point_corrected.
+        expected: API возвращает 201, в PostgreSQL сохранён флаг point_corrected=true. При публикации без флага сохраняется false.
+  - id: T-07
+    title: Недавние рекомендации друзей и создание подборки
+    scenario_id: S-01
+    feature_ids: [US-05, US-08]
+    kind: normal
+    method: api
+    preconditions:
+      - В отдельной базе есть демонстрационные публикации друзей Лёши.
+    inputs: {логин: lesha, город: Москва, автор: anya, название_подборки: Свидания}
+    steps:
+      - action: Запросить GET /api/feed с unseen=true, затем отдельно проверить фильтры по городу и автору.
+        expected: Рекомендации друзей отсортированы от новых к старым, фильтры возвращают записи с заданными значениями.
+      - action: Создать подборку «Свидания» через POST /api/lists.
+        expected: Ответ 201 с идентификатором новой подборки. В неё можно добавить видимое место.
+  - id: T-08
+    title: Владелец загружает фото, доступ к нему следует видимости рекомендации
+    scenario_id: S-03
+    feature_ids: [US-12]
+    kind: normal
+    method: api
+    preconditions:
+      - Лёша, Аня и stranger1 вошли. У Лёши есть рекомендация «С фото» для близких друзей.
+    inputs: {файл: pic0.png, тип: image/png, источник: backend/tests/test_recommendation_photos.py}
+    steps:
+      - action: От имени Лёши загрузить PNG с помощью POST /api/recommendations/{id}/photos.
+        expected: Ответ 200 с фотографией в списке фото.
+      - action: Запросить файл под автором и под stranger1.
+        expected: Автор получает содержимое файла, посторонний получает 404.
+      - action: Добавить Аню в близкие друзья и запросить фото в её сессии.
+        expected: Аня получает содержимое файла.
+  - id: T-09
+    title: Рекомендация доступна только выбранному другу
+    scenario_id: S-03
+    feature_ids: [US-15]
+    kind: normal
+    method: api
+    preconditions:
+      - Аня и Саша дружат с Лёшей и вошли в сервис.
+    inputs: {автор: lesha, название: Только Ане, visibility: allow, audience: [anya], lat: 55.75, lon: 37.6}
+    steps:
+      - action: Опубликовать «Только Ане» с audience=[anya].
+        expected: Ответ 201 с идентификатором рекомендации.
+      - action: Запросить ленту и карточку под Аней и под Сашей.
+        expected: Аня получает запись в ленте и ответ 200 на карточку. У Саши записи нет в ленте, карточка возвращает 404.
+  - id: T-10
+    title: Воркер доставляет внутреннее уведомление другу
+    scenario_id: S-05
+    feature_ids: [US-17]
+    kind: normal
+    method: api
+    preconditions:
+      - В отдельной тестовой базе есть Лёша, Аня и stranger1. Воркер работает отдельным процессом.
+    inputs: {автор: lesha, друг: anya, посторонний: stranger1, название: Сразу}
+    steps:
+      - action: Опубликовать «Сразу» от имени Лёши и обработать очередь командой python -m app.worker --once.
+        expected: Задание переходит в done с process_count=1.
+      - action: Запросить уведомления Ани, Лёши и stranger1.
+        expected: Аня получает запись с названием «Сразу» и unread=1. Лёша и stranger1 имеют unread=0.
+      - action: Отметить уведомление прочитанным в сессии Ани.
+        expected: Запрос возвращает 200, unread становится 0.
+  - id: T-11
+    title: Сквозная публикация по адресу с живым Nominatim
+    scenario_id: S-03
+    feature_ids: [US-09]
+    kind: normal
+    method: ui
+    preconditions:
+      - Настройки указывают на Nominatim. Лёша и Аня входят в отдельных профилях. Для запроса нет записи в кэше.
+    inputs: {запрос: 'Москва, Арбат, 10', название: Место проверки адреса, текст: Проверка публикации по адресу, видимость: Друзья}
+    steps:
+      - action: Во вкладке «Добавить» ввести «Москва, Арбат, 10» и нажать «Найти».
+        expected: Сервис показывает варианты адреса.
+      - action: Выбрать вариант и проверить метку на мини-карте.
+        expected: Указана точка, под картой показано сообщение о возможной неточности.
+      - action: Заполнить название, текст, оставить «Друзья» и опубликовать.
+        expected: Запись сохраняется с выбранным адресом и координатами.
+      - action: Войти как Аня и открыть новую запись в ленте.
+        expected: Карточка с названием «Место проверки адреса» открывается у друга.
+
+runs:
+  - id: R-01
+    case_id: T-01
+    date: '2026-12-03'
+    build: &build '5e52a5ebd8630fc59aa0ab0fba1cb017dd398dc5'
+    environment: Chromium Headless Shell 159.0.8154.6 на хосте Ubuntu, локальный Docker-стенд.
+    status: blocked
+    actual: До открытия приложения Chromium завершился из-за отсутствующей библиотеки libatk-1.0.so.0. Повторный прогон R-02 выполнен в контейнере Playwright.
+    evidence:
+      - {label: Ошибка запуска браузера, ref: evidence/browser-start.txt}
+  - id: R-02
+    case_id: T-01
+    date: '2026-12-03'
+    build: *build
+    environment: &ui_env Chromium 159.0.8154.6 в контейнере Playwright, окно 1440 × 900. Vite 8.3.4, FastAPI на Python 3.12.16, PostgreSQL 16.16, отдельный воркер Compose.
+    status: pass
+    actual: Открыт кластер «132 места», показана карточка «ABC Coffee Roasters» от Кирилла с текстом. Сохранение вернуло 200. После обновления запись осталась в «Учёба». Нажатие открыло карту, координаты сохранённой записи совпали с координатами исходного места.
+    evidence:
+      - {label: Вывод браузерной проверки T-01, ref: evidence/browser.log}
+      - {label: Подборка после обновления страницы, ref: evidence/izbrannoe.jpg}
+  - id: R-03
+    case_id: T-02
+    date: '2026-12-03'
+    build: *build
+    environment: &test_env FastAPI TestClient, pytest 9.1.1 в Docker, Python 3.12.16, отдельная база posledu_test на PostgreSQL 16.16.
+    status: pass
+    actual: При скрытии исходной рекомендации прямой запрос вернул 404. Название, адрес и координаты копии остались доступны после смены видимости и удаления исходного места. Текст и фото скрытой записи в выдаче отсутствовали.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_hidden_or_deleted_recommendation_leaves_a_place_copy, ref: ../../../backend/tests/test_saved_place_copy.py}
+  - id: R-04
+    case_id: T-03
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Регистрация вернула 201, профиль показал new_user и «Новый», вход вернул 200, попытка повторить логин вернула 409.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_register_logs_in_and_rejects_duplicates, ref: ../../../backend/tests/test_register.py}
+  - id: R-05
+    case_id: T-04
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Найден friend_owner. Получена заявка от friend_guest. До принятия закрытое описание профиля было пустым. После принятия с кодом 204 поиск вернул связь friend, описание профиля стало доступно.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_search_and_friend_request_until_accept, ref: ../../../backend/tests/test_friends.py}
+  - id: R-06
+    case_id: T-05
+    date: '2026-12-03'
+    build: *build
+    environment: HTTP-запросы к запущенному FastAPI на Python 3.12.16, PostgreSQL 16.16, локальный Docker-стенд.
+    status: pass
+    actual: Рекомендация 251 создана с кодом 201 и координатами 55.75, 37.6. Аня получила её в ленте и по прямому запросу с кодом 200. У stranger1 записи в ленте нет, карточка вернула 404.
+    evidence:
+      - {label: Ответы живого API, ref: evidence/live-api.log}
+  - id: R-07
+    case_id: T-06
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Старая запись кэша была заменена новым ответом с городом «Москва» и cached=false. Обе публикации вернули 201, флаг правки точки сохранился как true для явной правки и false по умолчанию.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_geocode_cache_without_city_is_refetched, ref: ../../../backend/tests/test_publish.py}
+      - {label: test_point_corrected_is_stored_and_defaults_to_false, ref: ../../../backend/tests/test_point_corrected.py}
+  - id: R-08
+    case_id: T-07
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Выдача отсортирована от новых публикаций к старым, фильтры по городу и автору дали ожидаемые результаты. Подборка «Свидания» создана с кодом 201, запись места в неё вернула 200.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_unseen_friend_feed_city_and_author_filters, ref: ../../../backend/tests/test_feed_filters.py}
+      - {label: test_owner_renames_and_deletes_a_collection_without_removing_the_place, ref: ../../../backend/tests/test_favorites.py}
+  - id: R-09
+    case_id: T-08
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Загрузка принята. Файл вернулся автору и Ане после включения в близкие друзья. Посторонний получил 404.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_recommendation_photos_are_checked_and_private, ref: ../../../backend/tests/test_recommendation_photos.py}
+  - id: R-10
+    case_id: T-09
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Для записи «Только Ане» Аня получила её в ленте и открыла карточку. В сессии Саши записи в ленте не было, чтение вернуло 404.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_recommendation_visibility_rules, ref: ../../../backend/tests/test_recommendation_privacy.py}
+  - id: R-11
+    case_id: T-10
+    date: '2026-12-03'
+    build: *build
+    environment: *test_env
+    status: pass
+    actual: Задание «Сразу» завершилось с process_count=1. Аня получила одно непрочитанное уведомление, Лёша и stranger1 не получили его. После отметки о прочтении у Ани unread=0.
+    evidence:
+      - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
+      - {label: test_friend_notification_job_survives_claim_loss, ref: ../../../backend/tests/test_notifications.py}
+      - {label: Дополнительная проверка получателей уведомления работающего воркера, ref: evidence/live-api.log}
+  - id: R-12
+    case_id: T-11
+    date: '2026-12-03'
+    build: *build
+    environment: *ui_env
+    status: pass
+    actual: Запрос «Москва, Арбат, 10» вернул 200 и пять вариантов без попадания в кэш. Выбран вариант Midland Plaza. Создана рекомендация 250 с координатами 55.7514182, 37.5962402. Аня нашла запись в ленте и открыла карточку.
+    evidence:
+      - {label: Ответ живого Nominatim через API и результат браузерной проверки T-11, ref: evidence/browser.log}
