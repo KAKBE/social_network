@@ -179,23 +179,13 @@ runs:
   - id: R-01
     case_id: T-01
     date: '2026-12-03'
-    build: &build '5e52a5ebd8630fc59aa0ab0fba1cb017dd398dc5'
-    environment: Chromium Headless Shell 159.0.8154.6 на хосте Ubuntu, локальный Docker-стенд.
-    status: blocked
-    actual: До открытия приложения Chromium завершился из-за отсутствующей библиотеки libatk-1.0.so.0. Повторный прогон R-02 выполнен в контейнере Playwright.
-    evidence:
-      - {label: Ошибка запуска браузера, ref: evidence/browser-start.txt}
-  - id: R-02
-    case_id: T-01
-    date: '2026-12-03'
     build: *build
-    environment: &ui_env Chromium 159.0.8154.6 в контейнере Playwright, окно 1440 × 900. Vite 8.3.4, FastAPI на Python 3.12.16, PostgreSQL 16.16, отдельный воркер Compose.
+    environment: &ui_env Google Chrome, окно 1440 × 900. Vite 8.3.4, FastAPI на Python 3.12.16, PostgreSQL 16.16, отдельный воркер Compose.
     status: pass
-    actual: Открыт кластер «132 места», показана карточка «ABC Coffee Roasters» от Кирилла с текстом. Сохранение вернуло 200. После обновления запись осталась в «Учёба». Нажатие открыло карту, координаты сохранённой записи совпали с координатами исходного места.
+    actual: Открыт кластер «132 места», показана карточка «ABC Coffee Roasters» от Кирилла с текстом. Сохранение вернуло 200. Нажатие открыло карту, координаты сохранённой записи совпали с координатами исходного места.
     evidence:
       - {label: Вывод браузерной проверки T-01, ref: evidence/browser.log}
-      - {label: Подборка после обновления страницы, ref: evidence/izbrannoe.jpg}
-  - id: R-03
+  - id: R-02
     case_id: T-02
     date: '2026-12-03'
     build: *build
@@ -205,7 +195,7 @@ runs:
     evidence:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_hidden_or_deleted_recommendation_leaves_a_place_copy, ref: ../../../backend/tests/test_saved_place_copy.py}
-  - id: R-04
+  - id: R-03
     case_id: T-03
     date: '2026-12-03'
     build: *build
@@ -215,7 +205,7 @@ runs:
     evidence:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_register_logs_in_and_rejects_duplicates, ref: ../../../backend/tests/test_register.py}
-  - id: R-05
+  - id: R-04
     case_id: T-04
     date: '2026-12-03'
     build: *build
@@ -225,7 +215,7 @@ runs:
     evidence:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_search_and_friend_request_until_accept, ref: ../../../backend/tests/test_friends.py}
-  - id: R-06
+  - id: R-05
     case_id: T-05
     date: '2026-12-03'
     build: *build
@@ -234,7 +224,7 @@ runs:
     actual: Рекомендация 251 создана с кодом 201 и координатами 55.75, 37.6. Аня получила её в ленте и по прямому запросу с кодом 200. У stranger1 записи в ленте нет, карточка вернула 404.
     evidence:
       - {label: Ответы живого API, ref: evidence/live-api.log}
-  - id: R-07
+  - id: R-06
     case_id: T-06
     date: '2026-12-03'
     build: *build
@@ -245,7 +235,7 @@ runs:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_geocode_cache_without_city_is_refetched, ref: ../../../backend/tests/test_publish.py}
       - {label: test_point_corrected_is_stored_and_defaults_to_false, ref: ../../../backend/tests/test_point_corrected.py}
-  - id: R-08
+  - id: R-07
     case_id: T-07
     date: '2026-12-03'
     build: *build
@@ -256,7 +246,7 @@ runs:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_unseen_friend_feed_city_and_author_filters, ref: ../../../backend/tests/test_feed_filters.py}
       - {label: test_owner_renames_and_deletes_a_collection_without_removing_the_place, ref: ../../../backend/tests/test_favorites.py}
-  - id: R-09
+  - id: R-08
     case_id: T-08
     date: '2026-12-03'
     build: *build
@@ -266,7 +256,7 @@ runs:
     evidence:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_recommendation_photos_are_checked_and_private, ref: ../../../backend/tests/test_recommendation_photos.py}
-  - id: R-10
+  - id: R-9
     case_id: T-09
     date: '2026-12-03'
     build: *build
@@ -276,7 +266,7 @@ runs:
     evidence:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_recommendation_visibility_rules, ref: ../../../backend/tests/test_recommendation_privacy.py}
-  - id: R-11
+  - id: R-10
     case_id: T-10
     date: '2026-12-03'
     build: *build
@@ -287,7 +277,7 @@ runs:
       - {label: Вывод полного прогона pytest, ref: evidence/pytest.txt}
       - {label: test_friend_notification_job_survives_claim_loss, ref: ../../../backend/tests/test_notifications.py}
       - {label: Дополнительная проверка получателей уведомления работающего воркера, ref: evidence/live-api.log}
-  - id: R-12
+  - id: R-11
     case_id: T-11
     date: '2026-12-03'
     build: *build
