@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readStoredToken, screenFor, writeStoredToken, TOKEN_KEY } from "./session.js";
+import { readStoredToken, restoreTab, screenFor, storeTab, writeStoredToken, TOKEN_KEY } from "./session.js";
 
 function memory() {
   const values = new Map();
@@ -80,4 +80,12 @@ test("setToken updates the value Vue renders", async () => {
     screenFor({ user: null, token: sessionToken.value, loadError: "", config: null }),
     "login",
   );
+});
+
+test("reload restores the last tab for the same account, including after opening a post", () => {
+  const storage = memory();
+  storeTab(storage, "anya", "feed");
+  storeTab(storage, "anya", "recommendation");
+  assert.equal(restoreTab(storage, "anya"), "feed");
+  assert.equal(restoreTab(storage, "lesha"), "map");
 });

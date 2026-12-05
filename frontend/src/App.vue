@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, ApiError, getToken, sessionToken, setToken } from "./api.js";
 import { bellCount, bellLabel, replyTitle } from "./bell.js";
 import { feedEmpty, filterRecommendations, filterSummary, peopleDirectory } from "./feedList.js";
-import { readStoredToken, screenFor, TOKEN_KEY } from "./session.js";
+import { readStoredToken, restoreTab, screenFor, storeTab, TOKEN_KEY } from "./session.js";
+import { readSavedRecommendationIds, savedRecommendationCandidates, writeSavedRecommendationIds } from "./savedRecommendation.js";
 import { getSeries, measureFirstRender } from "./perf.js";
 import LoginView from "./components/LoginView.vue";
 import MapView from "./components/MapView.vue";
@@ -18,13 +19,8 @@ import SearchView from "./components/SearchView.vue";
 import RecommendationView from "./components/RecommendationView.vue";
 import ProfileView from "./components/ProfileView.vue";
 import PerfPanel from "./components/PerfPanel.vue";
-
-const TABS = [
-  { id: "map", title: "Карта" },
-  { id: "feed", title: "Лента" },
-  { id: "add", title: "Добавить" },
-  { id: "lists", title: "Избранное" },
-];
+import AppNav from "./components/AppNav.vue";
+import Icon from "./components/Icon.vue";
 
 // Only a page load that starts already logged in is a valid K2 sample: otherwise login time is included.
 let measureThisLoad = Boolean(getToken());
@@ -51,8 +47,12 @@ const feedQuery = computed(() => ({
   seen: seenIds.value,
   closeUsernames: closeUsernames.value,
 }));
-const shownFeed = computed(() => filterRecommendations(feed.value, feedQuery.value));
-const feedEmptyKind = computed(() => feedEmpty(feed.value, feedQuery.value));
+const publishedFeed = computed(() => feed.value.filter((item) => item.status !== "draft"));
+const shownFeed = computed(() => filterRecommendations(publishedFeed.value, feedQuery.value));
+const feedPageSize = 12;
+const feedLimit = ref(feedPageSize);
+const feedPage = computed(() => shownFeed.value.slice(0, feedLimit.value));
+const feedEmptyKind = computed(() => feedEmpty(publishedFeed.value, feedQuery.value));
 const feedSummary = computed(() => {
   const person = feedPeople.value.find((item) => item.username === feedPerson.value);
   return filterSummary(shownFeed.value.length, {
@@ -64,13 +64,31 @@ const feedSummary = computed(() => {
 });
 const lists = ref([]);
 const tab = ref("map");
+const openedAdd = ref(false);
+const openedMap = ref(false);
 const profileId = ref("");
 const profileReturn = ref("feed");
 const profileStack = ref([]);
 const openedFrom = ref("feed");
 const mapGroup = ref([]);
+const mapCategory = ref("");
+const mapItems = computed(() => shownFeed.value.filter((item) =>
+  item.on_map && (!mapCategory.value || item.category === mapCategory.value),
+));
+const mapFocusItems = computed(() => focusedMapPlace.value
+  ? savedRecommendationCandidates(focusedMapPlace.value, mapItems.value)
+  : mapGroup.value.length
+  ? [...mapGroup.value, ...mapItems.value.filter((item) => !mapGroup.value.some((member) => member.id === item.id))]
+  : mapItems.value);
+const selectedListId = ref(null);
+const savedRecommendationIds = ref(new Map());
+const savedChoices = ref(null);
+const focusedMapPlace = ref(null);
+const headerAvatar = ref("");
+const theme = ref("light");
 const opened = ref(null);
-const pendingPlace = ref(null);
+const pendingRecommendation = ref(null);
+const pendingPlace = computed(() => pendingRecommendation.value?.place ?? null);
 const focus = ref(null);
 const notice = ref("");
 const loadError = ref("");
@@ -95,6 +113,7 @@ const profileReload = ref(0);
 const incomingNames = computed(() => requests.value.map((row) => row.username));
 const attention = computed(() => bellCount(unread.value, requests.value, replies.value));
 let feedServerMs = null;
+let noticeTimer = 0;
 let measured = false;
 let poll = 0;
 let requestEpoch = 0;
@@ -102,7 +121,8 @@ let replyEpoch = 0;
 
 function flash(message) {
   notice.value = message;
-  setTimeout(() => (notice.value = ""), 2500);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (notice.value = ""), 3000);
 }
 
 function logout() {
@@ -122,10 +142,12 @@ function logout() {
   appliedCity.value = "";
   mapGroup.value = [];
   opened.value = null;
-  pendingPlace.value = null;
+  pendingRecommendation.value = null;
   profileId.value = "";
   profileStack.value = [];
   tab.value = "map";
+  openedAdd.value = false;
+  openedMap.value = false;
   lastPerf.value = null;
   notes.value = [];
   unread.value = 0;
@@ -135,7 +157,10 @@ function logout() {
   openingReplies.value = new Set();
   profileAnswer.value = "";
   clearInterval(poll);
-  document.documentElement.dataset.theme = "dark";
+  clearTimeout(noticeTimer);
+  notice.value = "";
+  mapCategory.value = "";
+  selectedListId.value = null;
 }
 
 async function refreshRequests(stamp, { quiet = false } = {}) {
@@ -179,13 +204,64 @@ function startPoll() {
   }, 10000);
 }
 
-watch(
-  user,
-  (value) => {
-    document.documentElement.dataset.theme = value?.theme === "light" ? "light" : "dark";
-  },
-  { immediate: true },
-);
+watch(() => user.value?.public_id, (publicId) => {
+  theme.value = "light";
+  savedChoices.value = null;
+  focusedMapPlace.value = null;
+  savedRecommendationIds.value = publicId ? readSavedRecommendationIds(localStorage, publicId) : new Map();
+  if (!publicId) return;
+  tab.value = restoreTab(sessionStorage, publicId);
+  if (tab.value !== "map") measureThisLoad = false;
+  try {
+    if (localStorage.getItem(`posledu-theme-${publicId}`) === "dark") theme.value = "dark";
+  } catch {
+    // The light design also works without browser storage.
+  }
+});
+watch(theme, (value) => {
+  document.documentElement.dataset.theme = value;
+}, { immediate: true });
+
+watch(user, async (value, _previous, onCleanup) => {
+  let cancelled = false;
+  let url = "";
+  onCleanup(() => {
+    cancelled = true;
+    if (url) URL.revokeObjectURL(url);
+    headerAvatar.value = "";
+  });
+  if (!value?.has_avatar) return;
+  try {
+    const blob = await api.avatarBlob();
+    if (cancelled) return;
+    url = URL.createObjectURL(blob);
+    headerAvatar.value = url;
+  } catch {
+    // The user's initial is available even when their photo cannot be fetched.
+  }
+});
+
+function saveTheme(me) {
+  theme.value = me.theme;
+  try {
+    localStorage.setItem(`posledu-theme-${me.public_id}`, me.theme);
+  } catch {
+    // Keep the selected theme for the current session.
+  }
+  onProfileSaved(me);
+}
+
+function navigate(destination) {
+  pendingRecommendation.value = null;
+  selectedListId.value = null;
+  tab.value = destination;
+}
+
+function openCollection(id = null) {
+  pendingRecommendation.value = null;
+  selectedListId.value = id;
+  tab.value = "lists";
+}
 
 function onProfileSaved(me) {
   user.value = me;
@@ -232,6 +308,7 @@ async function load() {
 }
 
 async function onMapRendered(markers) {
+  openedMap.value = true;
   if (measured) return;
   measured = true;
   if (!measureThisLoad) return;
@@ -350,31 +427,87 @@ function upsertList(updated) {
   lists.value = lists.value.map((l) => (l.id === updated.id ? updated : l));
 }
 
-async function saveToList(listId, placeId) {
-  try {
-    const updated = await api.addToList(listId, placeId);
-    upsertList(updated);
-    flash(`Сохранено в «${updated.title}»`);
-    return true;
-  } catch (e) {
-    flash(e.message);
-    return false;
-  }
+function rememberSavedPost(places, item) {
+  const saved = places.find((place) => place.id === item.place.id);
+  if (!saved || !user.value) return;
+  savedRecommendationIds.value.set(saved.item_id, item.id);
+  writeSavedRecommendationIds(localStorage, user.value.public_id, savedRecommendationIds.value);
 }
 
 async function removeFromList(listId, itemId) {
-  upsertList(await api.removeFromList(listId, itemId));
+  try {
+    upsertList(await api.removeFromList(listId, itemId));
+  } catch (e) {
+    flash(e.message);
+  }
 }
 
-function openListPicker(place) {
-  pendingPlace.value = place;
+function openListPicker(item) {
+  pendingRecommendation.value = item;
+  selectedListId.value = null;
   tab.value = "lists";
 }
 
 async function confirmListAdd(listId) {
-  if (!pendingPlace.value?.id) return;
-  const saved = await saveToList(listId, pendingPlace.value.id);
-  if (saved) pendingPlace.value = null;
+  const item = pendingRecommendation.value;
+  const stamp = session;
+  const publicId = user.value?.public_id;
+  if (!item || !publicId) return;
+  try {
+    const updated = await api.addToList(listId, item.place.id);
+    if (stamp !== session) return;
+    upsertList(updated);
+    rememberSavedPost(updated.places, item);
+    if (pendingRecommendation.value === item) pendingRecommendation.value = null;
+    flash(`Сохранено в «${updated.title}»`);
+  } catch (e) {
+    if (stamp === session) flash(e.message);
+  }
+}
+
+let savedOpenRequest = 0;
+async function openSavedPlace(place) {
+  const request = ++savedOpenRequest;
+  const stamp = session;
+  const stillHere = () => stamp === session && request === savedOpenRequest && tab.value === "lists";
+  savedChoices.value = null;
+  const remembered = savedRecommendationIds.value.get(place.item_id);
+  try {
+    if (remembered && !place.limited) {
+      const item = await api.recommendation(remembered);
+      if (!stillHere()) return;
+      if (item.place.id === place.id && item.status !== "draft") {
+        openRecommendation(item);
+        return;
+      }
+    } else if (!place.limited && place.id != null) {
+      const { data } = await api.feedWithTiming();
+      if (!stillHere()) return;
+      const candidates = savedRecommendationCandidates(place, data);
+      if (candidates.length === 1) {
+        rememberSavedPost([place], candidates[0]);
+        openRecommendation(candidates[0]);
+        return;
+      }
+      if (candidates.length > 1) {
+        savedChoices.value = { itemId: place.item_id, items: candidates };
+        return;
+      }
+    }
+    if (stillHere()) flash("Рекомендация недоступна. Место можно открыть на карте.");
+  } catch (e) {
+    if (stillHere()) flash(e instanceof ApiError && e.status === 404
+      ? "Рекомендация недоступна. Место можно открыть на карте."
+      : e.message);
+  }
+}
+
+function openSavedCandidate(item) {
+  const itemId = savedChoices.value?.itemId;
+  const place = lists.value.flatMap((list) => list.places).find((row) => row.item_id === itemId);
+  if (!place || place.limited || place.id !== item.place.id) return;
+  rememberSavedPost([place], item);
+  openRecommendation(item);
 }
 
 async function renameList(listId, title) {
@@ -409,6 +542,10 @@ function openProfile(publicId) {
     (tab.value === "recommendation" && openedFrom.value === "profile") ||
     (tab.value === "settings" && profileId.value);
   if (profileId.value === publicId) {
+    if (!insideProfile) {
+      profileReturn.value = tab.value;
+      profileStack.value = [];
+    }
     tab.value = "profile";
     return;
   }
@@ -490,17 +627,25 @@ function onMapGroups(groups) {
 }
 
 watch(tab, (value) => {
+  if (user.value) storeTab(sessionStorage, user.value.public_id, value);
+  if (value !== "lists") {
+    savedChoices.value = null;
+    savedOpenRequest += 1;
+  }
+  if (value !== "map") focusedMapPlace.value = null;
+  if (value === "add") openedAdd.value = true;
   if (value === "feed" || value === "map") loadFriendOptions();
   if (value !== "map") mapGroup.value = [];
 });
 
-watch(shownFeed, (rows) => {
+watch(mapItems, (rows) => {
   if (!mapGroup.value.length) return;
   const ids = new Set(rows.map((item) => item.id));
   if (!mapGroup.value.every((item) => ids.has(item.id))) mapGroup.value = [];
 });
 
 function patchFeedFilters(patch) {
+  feedLimit.value = feedPageSize;
   if (patch.scope) feedScope.value = patch.scope;
   if (patch.circle) feedCircle.value = patch.circle;
   if ("person" in patch) feedPerson.value = patch.person;
@@ -554,7 +699,9 @@ async function onDeleted(id) {
 }
 
 function showOnMap(place) {
-  const visible = shownFeed.value.some((item) => item.place?.id === place.id || (item.place?.lat === place.lat && item.place?.lon === place.lon));
+  mapCategory.value = "";
+  focusedMapPlace.value = place;
+  const visible = shownFeed.value.some((item) => place.id != null && item.place?.id === place.id);
   if (!visible) {
     feedScope.value = "all";
     feedCircle.value = "map";
@@ -562,16 +709,29 @@ function showOnMap(place) {
     appliedCity.value = "";
   }
   mapGroup.value = [];
-  focus.value = { lat: place.lat, lon: place.lon, at: Date.now() };
+  focus.value = { ...place };
   tab.value = "map";
 }
 
-function onCreated(rec) {
-  feed.value = [rec, ...feed.value];
+function onCreated(rec, { photoError, scheduled, collectionId }) {
+  if (collectionId) {
+    const stamp = session;
+    api.lists().then((rows) => {
+      if (stamp !== session) return;
+      lists.value = rows;
+      rememberSavedPost(rows.find((list) => list.id === collectionId)?.places ?? [], rec);
+    }).catch(() => {});
+  }
   if (rec.status === "draft") flash("Черновик сохранён");
-  else if (rec.publish_at && new Date(rec.publish_at) > new Date()) flash("Рекомендация запланирована");
+  else if (scheduled) flash("Рекомендация запланирована");
   else flash("Рекомендация опубликована");
-  showOnMap(rec.place);
+  if (photoError) flash(`Рекомендация сохранена. Не все фото загружены: ${photoError}`);
+  if (rec.on_map && rec.status !== "draft") {
+    feed.value = [rec, ...feed.value];
+    showOnMap(rec.place);
+  } else {
+    navigate("map");
+  }
 }
 
 function onStorage(event) {
@@ -598,6 +758,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("storage", onStorage);
   clearInterval(poll);
+  clearTimeout(noticeTimer);
 });
 </script>
 
@@ -608,58 +769,60 @@ onUnmounted(() => {
     <button class="primary" @click="load">Повторить</button>
   </div>
   <div v-else-if="screen === 'loading'" class="login"><p class="muted">Загрузка…</p></div>
-  <div v-else class="app">
+  <div v-else class="app" :class="{ 'detail-screen': tab === 'recommendation' }">
     <header class="topbar">
-      <button class="icon bell" :aria-label="bellLabel(attention)" @click="tab = 'notifications'">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <path
-            fill="currentColor"
-            d="M12 3a5 5 0 0 0-5 5v2.1c0 .8-.3 1.6-.8 2.2L4.6 14.4A1 1 0 0 0 5.4 16h13.2a1 1 0 0 0 .8-1.6l-1.6-2.1a3.2 3.2 0 0 1-.8-2.2V8a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.4-2h-4.8A2.5 2.5 0 0 0 12 21z"
-          />
-        </svg>
-        <span v-if="attention" class="bell-count">{{ attention }}</span>
+      <button class="wordmark" type="button" aria-label="По Следу, карта" @click="navigate('map')">
+        <span class="brand-mark"><Icon name="pin" /></span>
+        по следу
       </button>
-      <strong>По Следу</strong>
-      <button class="badge" @click="perfOpen = !perfOpen">
-        {{ feed.length }} рек.
-      </button>
-      <span class="topbar-actions">
-        <button class="link small" @click="tab = 'search'">Поиск</button>
-        <button class="link small" @click="openProfile(user.public_id)">{{ user.display_name }}</button>
-        <button class="link small" @click="logout">выйти</button>
-      </span>
+      <AppNav :active="tab" @navigate="navigate" />
+      <div class="topbar-actions">
+        <button class="topbar-control search-shortcut" type="button" aria-label="Поиск друзей" @click="navigate('search')">
+          <Icon name="search" /><span>Поиск</span>
+        </button>
+        <button class="topbar-control bell" type="button" :aria-label="bellLabel(attention)" @click="navigate('notifications')">
+          <Icon name="bell" />
+          <span v-if="attention" class="bell-count">{{ attention }}</span>
+        </button>
+        <button
+          class="header-avatar"
+          type="button"
+          :class="{ active: tab === 'profile' && profileId === user.public_id }"
+          :aria-label="`Профиль: ${user.display_name}`"
+          @click="openProfile(user.public_id)"
+        >
+          <img v-if="headerAvatar" :src="headerAvatar" alt="" />
+          <span v-else>{{ user.display_name?.trim().charAt(0).toUpperCase() }}</span>
+        </button>
+      </div>
     </header>
 
     <main class="content">
-      <section v-show="tab === 'map' || tab === 'feed'" class="browse">
-        <div v-show="tab === 'map'" class="map-page">
-          <MapView
-            :items="shownFeed"
-            :config="config"
-            :active="tab === 'map'"
-            :focus="focus"
-            @select="mapGroup = $event"
-            @groups="onMapGroups"
-            @dismiss="mapGroup = []"
-            @rendered="onMapRendered"
-          />
-          <MapSheet
-            v-if="tab === 'map' && mapGroup.length"
-            :items="mapGroup"
-            :lists="lists"
-            @close="mapGroup = []"
-            @open="openRecommendation"
-            @edit="openRecommendation($event, true)"
-            @open-author="openProfile"
-            @to-list="openListPicker"
-            @show-on-map="showOnMap($event.place)"
-          />
+      <section v-show="tab === 'map' || tab === 'feed'" class="browse" :class="{ 'browse-feed': tab === 'feed' }">
+        <div v-if="tab === 'feed'" class="feed-heading">
+          <h1>Лента</h1>
+          <p class="page-intro">Свежие рекомендации друзей</p>
         </div>
-
-        <section v-show="tab === 'feed'" class="page" aria-label="Лента">
-          <template v-if="tab === 'feed'">
+        <FeedFilters
+          :active="tab === 'map' || tab === 'feed'"
+          :mode="tab"
+          :category="mapCategory"
+          :scope="feedScope"
+          :circle="feedCircle"
+          :person="feedPerson"
+          :city="appliedCity"
+          :people="feedPeople"
+          :summary="feedSummary"
+          :empty="feedEmptyKind"
+          @category="mapCategory = $event; focusedMapPlace = null; mapGroup = []"
+          @change="patchFeedFilters"
+          @add="navigate('add')"
+          @opened="focusedMapPlace = null; mapGroup = []"
+        />
+        <section v-show="tab === 'feed'" class="page feed-page" aria-label="Лента">
+          <div class="feed-grid">
             <RecommendationCard
-              v-for="item in shownFeed"
+              v-for="item in tab === 'feed' ? feedPage : []"
               :key="item.id"
               :item="item"
               :lists="lists"
@@ -670,20 +833,40 @@ onUnmounted(() => {
               @open-author="openProfile"
               @show-on-map="showOnMap($event.place)"
             />
-          </template>
+          </div>
+          <button v-if="shownFeed.length > feedLimit" class="feed-more" type="button" @click="feedLimit += feedPageSize">
+            Показать ещё
+          </button>
         </section>
-        <FeedFilters
-          :scope="feedScope"
-          :circle="feedCircle"
-          :person="feedPerson"
-          :city="appliedCity"
-          :people="feedPeople"
-          :summary="feedSummary"
-          :empty="feedEmptyKind"
-          @change="patchFeedFilters"
-          @add="tab = 'add'"
-          @opened="mapGroup = []"
-        />
+
+        <div v-show="tab === 'map'" class="map-page">
+          <MapView
+            v-if="tab === 'map' || openedMap"
+            :items="mapItems"
+            :selected="mapGroup"
+            controls
+            :config="config"
+            :active="tab === 'map'"
+            :focus="focus"
+            @select="focusedMapPlace = null; mapGroup = $event"
+            @groups="onMapGroups"
+            @dismiss="focusedMapPlace = null; mapGroup = []"
+            @rendered="onMapRendered"
+          />
+          <MapSheet
+            v-if="tab === 'map'"
+            overview
+            :items="mapFocusItems"
+            :lists="lists"
+            @close="mapGroup = []"
+            @open="openRecommendation"
+            @edit="openRecommendation($event, true)"
+            @open-author="openProfile"
+            @to-list="openListPicker"
+            @show-on-map="showOnMap($event.place)"
+          />
+        </div>
+
       </section>
 
       <section v-show="tab === 'notifications'" class="page">
@@ -723,13 +906,14 @@ onUnmounted(() => {
         <p v-if="requests.length && !notes.length" class="muted">Новых мест нет.</p>
       </section>
 
-      <AddView v-show="tab === 'add'" :config="config" :lists="lists" :active="tab === 'add'" @created="onCreated" />
+      <AddView v-if="openedAdd" v-show="tab === 'add'" :config="config" :lists="lists" :active="tab === 'add'" @created="onCreated" />
 
       <SearchView v-show="tab === 'search'" @open-profile="openProfile" />
       <ProfileView
         v-if="profileId"
         v-show="tab === 'profile'"
         :public-id="profileId"
+        :available-posts="feed"
         :active="tab === 'profile'"
         :lists="lists"
         :config="config"
@@ -742,17 +926,19 @@ onUnmounted(() => {
         @edit="openRecommendation($event, true)"
         @open-profile="openProfile"
         @to-list="openListPicker"
-        @settings="tab = 'settings'"
+        @settings="navigate('settings')"
+        @collection="openCollection"
+        @search="navigate('search')"
         @saved="onProfileSaved"
         @add="tab = 'add'"
         @managed="refreshFeed"
         @show-on-map="showOnMap($event.place)"
       />
       <RecommendationView
-        v-if="opened"
+        v-if="opened && tab === 'recommendation'"
         :key="opened.id"
-        v-show="tab === 'recommendation'"
         :item="opened"
+        :config="config"
         :lists="lists"
         :edit-on-open="editOnOpen"
         @back="closeRecommendation"
@@ -762,28 +948,37 @@ onUnmounted(() => {
         @deleted="onDeleted"
         @to-list="openListPicker"
       />
-      <SettingsView v-show="tab === 'settings'" :user="user" @saved="onProfileSaved" />
+      <SettingsView
+        v-show="tab === 'settings'"
+        :user="user"
+        :selected-theme="theme"
+        @saved="onProfileSaved"
+        @theme="saveTheme"
+        @perf="perfOpen = true"
+        @logout="logout"
+      />
 
       <ListsView
         v-show="tab === 'lists'"
         :lists="lists"
         :pending="pendingPlace"
+        :post-choices="savedChoices"
+        :focused-id="selectedListId"
+        :active="tab === 'lists'"
         @create="createList"
         @rename="renameList"
         @delete="deleteList"
         @add="confirmListAdd"
         @remove="removeFromList"
+        @open-place="openSavedPlace"
+        @open-post="openSavedCandidate"
         @show-on-map="showOnMap"
       />
     </main>
 
     <PerfPanel v-if="perfOpen" :last="lastPerf" @close="perfOpen = false" />
-    <div v-if="notice" class="toast">{{ notice }}</div>
+    <div v-if="notice" class="toast" role="status">{{ notice }}</div>
 
-    <nav class="tabbar">
-      <button v-for="t in TABS" :key="t.id" :class="{ active: tab === t.id }" @click="tab = t.id">
-        {{ t.title }}
-      </button>
-    </nav>
+    <AppNav mobile :active="tab" @navigate="navigate" />
   </div>
 </template>

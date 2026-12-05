@@ -23,3 +23,23 @@ export function screenFor({ user, token, loadError, config }) {
   if (!user || !config) return "loading";
   return "app";
 }
+
+const restorableTabs = new Set(["map", "feed", "add", "lists", "search", "notifications", "settings"]);
+
+export function restoreTab(storage, publicId) {
+  try {
+    const value = storage.getItem(`posledu.tab.${publicId}`);
+    return restorableTabs.has(value) ? value : "map";
+  } catch {
+    return "map";
+  }
+}
+
+export function storeTab(storage, publicId, tab) {
+  if (!restorableTabs.has(tab)) return;
+  try {
+    storage.setItem(`posledu.tab.${publicId}`, tab);
+  } catch {
+    // Navigation still works when storage is disabled.
+  }
+}

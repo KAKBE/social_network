@@ -4,10 +4,11 @@ import { api } from "../api.js";
 
 const props = defineProps({
   user: { type: Object, required: true },
+  selectedTheme: { type: String, required: true },
 });
-const emit = defineEmits(["saved"]);
+const emit = defineEmits(["saved", "theme", "perf", "logout"]);
 
-const theme = ref("dark");
+const theme = ref(props.selectedTheme);
 const settingsError = ref("");
 const passwordError = ref("");
 const currentPassword = ref("");
@@ -16,9 +17,9 @@ const passwordRepeat = ref("");
 const busy = ref(false);
 
 watch(
-  () => props.user,
-  (user) => {
-    theme.value = user.theme ?? "dark";
+  () => props.selectedTheme,
+  (value) => {
+    theme.value = value;
   },
   { immediate: true },
 );
@@ -27,7 +28,7 @@ async function saveTheme() {
   settingsError.value = "";
   busy.value = true;
   try {
-    emit("saved", await api.updateMe({ theme: theme.value }));
+    emit("theme", await api.updateMe({ theme: theme.value }));
   } catch (e) {
     settingsError.value = e.message;
   } finally {
@@ -56,12 +57,12 @@ async function savePassword() {
 </script>
 
 <template>
-  <section class="page">
-    <h2>Настройки</h2>
+  <section class="page settings-page">
+    <h1>Настройки</h1>
     <form class="stack" @submit.prevent="saveTheme">
       <label>
         Тема
-        <select v-model="theme">
+        <select v-model="theme" aria-label="Тема">
           <option value="dark">Тёмная</option>
           <option value="light">Светлая</option>
         </select>
@@ -79,5 +80,6 @@ async function savePassword() {
       <button :disabled="busy">Сменить пароль</button>
       <p v-if="passwordError" class="error">{{ passwordError }}</p>
     </form>
+    <div class="actions"><button type="button" @click="emit('perf')">Скорость загрузки</button><button type="button" class="danger" @click="emit('logout')">Выйти</button></div>
   </section>
 </template>

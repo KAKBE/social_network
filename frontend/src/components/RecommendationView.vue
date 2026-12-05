@@ -1,11 +1,13 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../api.js";
-import { categoryChoices } from "../categories.js";
+import { categoryChoices, categoryLabel } from "../categories.js";
 import Icon from "./Icon.vue";
+import MapView from "./MapView.vue";
 
 const props = defineProps({
   item: { type: Object, required: true },
+  config: { type: Object, required: true },
   lists: { type: Array, required: true },
   editOnOpen: { type: Boolean, default: false },
 });
@@ -13,6 +15,49 @@ const emit = defineEmits(["back", "liked", "to-list", "deleted", "open-author", 
 
 const current = ref(props.item);
 const error = ref("");
+const gallery = ref(null);
+const galleryIndex = ref(0);
+let galleryDrag = null;
+const placeMap = computed(() => Number.isFinite(current.value.place.lat) && Number.isFinite(current.value.place.lon));
+const photosPending = ref(false);
+const detailsPending = ref(true);
+const canLike = computed(() => current.value.on_map && current.value.status === "published");
+const slideLabels = computed(() => [
+  ...photos.value.map((_, index) => `Фото ${index + 1}`),
+  ...(placeMap.value ? ["Карта места"] : []),
+]);
+const privacyText = computed(() => ({
+  friends: "Друзьям",
+  close: "Близким друзьям",
+  allow: "Выбранным друзьям",
+  deny: "Друзьям с исключениями",
+  everyone: "Всем",
+  self: "Только вам",
+})[current.value.visibility]);
+function setSlide(index) {
+  const view = gallery.value;
+  view?.scrollTo({ left: index * view.clientWidth });
+}
+function onGalleryScroll() {
+  const view = gallery.value;
+  galleryIndex.value = view?.clientWidth ? Math.round(view.scrollLeft / view.clientWidth) : 0;
+}
+
+function startGallerySwipe(event) {
+  if (!event.isPrimary || event.button !== 0 || slideLabels.value.length < 2) return;
+  galleryDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  event.currentTarget.setPointerCapture(event.pointerId);
+}
+
+function finishGallerySwipe(event) {
+  if (galleryDrag?.id !== event.pointerId) return;
+  const dx = event.clientX - galleryDrag.x;
+  const dy = event.clientY - galleryDrag.y;
+  galleryDrag = null;
+  if (Math.abs(dx) < 36 || Math.abs(dx) <= Math.abs(dy)) return;
+  const next = galleryIndex.value + (dx < 0 ? 1 : -1);
+  setSlide(Math.max(0, Math.min(next, slideLabels.value.length - 1)));
+}
 const photos = ref([]);
 const editing = ref(false);
 const busy = ref(false);
@@ -32,32 +77,24 @@ function revokePhotos() {
   photos.value = [];
 }
 
-function releasePending(pending) {
-  for (const photo of pending) URL.revokeObjectURL(photo.url);
-}
-
 async function loadPhotos(item) {
   const generation = ++photoGeneration;
-  const next = [];
-  try {
-    for (const photo of item.photos ?? []) {
-      const blob = await api.recommendationPhotoBlob(item.id, photo.id);
-      if (generation !== photoGeneration) {
-        releasePending(next);
-        return;
-      }
-      next.push({ id: photo.id, url: URL.createObjectURL(blob) });
-    }
-  } catch (err) {
-    releasePending(next);
-    throw err;
-  }
-  if (generation !== photoGeneration) {
-    releasePending(next);
-    return;
-  }
+  const requested = item.photos ?? [];
+  photosPending.value = requested.length > 0;
+  const results = await Promise.allSettled(requested.map(async (photo) => ({
+    id: photo.id,
+    blob: await api.recommendationPhotoBlob(item.id, photo.id),
+  })));
+  if (generation !== photoGeneration) return;
   revokePhotos();
-  photos.value = next;
+  photos.value = results
+    .filter((result) => result.status === "fulfilled")
+    .map(({ value }) => ({ id: value.id, url: URL.createObjectURL(value.blob) }));
+  if (requested.length && !photos.value.length) error.value = "Не удалось загрузить фотографии";
+  galleryIndex.value = 0;
+  photosPending.value = false;
+  await nextTick();
+  setSlide(0);
 }
 
 watch(
@@ -70,17 +107,23 @@ watch(
   { immediate: true },
 );
 
-onBeforeUnmount(revokePhotos);
+onBeforeUnmount(() => {
+  photoGeneration += 1;
+  revokePhotos();
+});
 
 async function openPage(item) {
   current.value = item;
   error.value = "";
+  detailsPending.value = true;
   try {
     current.value = await api.recommendation(item.id);
     emit("viewed", current.value);
     if (props.editOnOpen && current.value.is_own) await startEdit();
   } catch (err) {
     error.value = err.message;
+  } finally {
+    detailsPending.value = false;
   }
 }
 
@@ -105,6 +148,7 @@ async function publish() {
 }
 
 async function like() {
+  if (!canLike.value) return;
   error.value = "";
   try {
     current.value = await api.toggleLike(current.value.id);
@@ -196,33 +240,11 @@ async function remove() {
 <template>
   <section class="page post-page">
     <div class="post-top">
-      <button class="link" type="button" @click="emit('back')">Назад</button>
-      <div v-if="!editing" class="card-tools">
-        <button v-if="current.is_own" class="icon" type="button" aria-label="Изменить" @click="startEdit">
-          <Icon name="pencil" />
-        </button>
-        <button
-          v-if="current.on_map"
-          class="icon like"
-          :class="{ liked: current.liked }"
-          type="button"
-          :aria-label="current.liked ? 'Убрать лайк' : 'Лайк'"
-          :aria-pressed="current.liked"
-          @click="like"
-        >
-          <Icon :name="current.liked ? 'heart-filled' : 'heart'" />
-          <span>{{ current.like_count }}</span>
-        </button>
-        <button
-          v-if="current.on_map"
-          class="icon saved-action"
-          type="button"
-          aria-label="В избранное"
-          @click="emit('to-list', current.place)"
-        >
-          <Icon name="bookmark" />
-        </button>
-      </div>
+      <button class="back-control" type="button" aria-label="Назад" @click="emit('back')"><Icon name="back" /><span>Назад</span></button>
+      <span>Рекомендация</span>
+      <button v-if="current.is_own && !editing" class="icon" type="button" aria-label="Изменить" @click="startEdit">
+        <Icon name="pencil" />
+      </button>
     </div>
     <form v-if="editing" class="stack edit-sheet" @submit.prevent="saveEdit">
       <h2>Изменение</h2>
@@ -230,14 +252,14 @@ async function remove() {
       <label>Рекомендация <textarea v-model="text" rows="4" maxlength="2000" required /></label>
       <label>
         Категория
-        <select v-model="category">
+        <select v-model="category" aria-label="Категория">
           <option value="">Без категории</option>
           <option v-for="item in choices" :key="item.id" :value="item.id">{{ item.label }}</option>
         </select>
       </label>
       <label>
         Кто видит
-        <select v-model="visibility">
+        <select v-model="visibility" aria-label="Кто видит">
           <option value="friends">Друзья</option>
           <option value="close">Близкие друзья</option>
           <option value="allow">Только выбранные друзья</option>
@@ -275,18 +297,58 @@ async function remove() {
       <button type="button" class="danger" :disabled="busy" @click="remove">Удалить рекомендацию</button>
     </form>
     <template v-else>
-      <h2>{{ current.place.name }}</h2>
+      <p v-if="categoryLabel(current.category)" class="post-category">{{ categoryLabel(current.category) }}</p>
+      <h1>{{ current.place.name }}</h1>
       <p v-if="current.place.address" class="muted">{{ current.place.address }}</p>
-      <p v-if="current.text">{{ current.text }}</p>
-      <div v-if="photos.length" class="photo-row">
-        <img v-for="photo in photos" :key="photo.id" :src="photo.url" alt="Фото места" />
+      <p v-if="photosPending || (detailsPending && !photos.length)" class="post-photo-loading muted" role="status">Загружаем фотографии…</p>
+      <div v-else-if="slideLabels.length" class="post-media">
+        <div
+          ref="gallery"
+          class="post-gallery"
+          tabindex="0"
+          aria-label="Фотографии и карта места"
+          @scroll.passive="onGalleryScroll"
+          @pointerdown="startGallerySwipe"
+          @pointerup="finishGallerySwipe"
+          @pointercancel="galleryDrag = null"
+          @keydown.left.prevent="setSlide(Math.max(0, galleryIndex - 1))"
+          @keydown.right.prevent="setSlide(Math.min(slideLabels.length - 1, galleryIndex + 1))"
+        >
+          <div v-for="photo in photos" :key="photo.id" class="post-slide"><img :src="photo.url" alt="Фото места" draggable="false" /></div>
+          <div v-if="placeMap" class="post-slide gallery-map">
+            <MapView
+              v-if="galleryIndex === photos.length"
+              :items="[current]"
+              :config="config"
+              :interactive="false"
+              embedded
+              fit
+            />
+          </div>
+        </div>
+        <div v-if="slideLabels.length > 1" class="gallery-dots" aria-label="Выбрать фото или карту">
+          <button v-for="(label, index) in slideLabels" :key="label" type="button" :aria-label="label" :aria-pressed="galleryIndex === index" @click="setSlide(index)"></button>
+        </div>
       </div>
-      <p>
+      <p class="post-author">
+        <span>{{ current.author.display_name?.charAt(0).toUpperCase() }}</span>
         <button class="link" type="button" @click="emit('open-author', current.author.public_id)">{{ current.author.display_name }}</button>
-        <span class="muted"> @{{ current.author.username }}</span>
       </p>
-      <button v-if="current.is_own && current.status === 'draft'" class="primary" type="button" @click="publish">Опубликовать</button>
+      <p v-if="current.text" class="post-copy">{{ current.text }}</p>
+      <p v-if="privacyText" class="post-privacy"><Icon name="lock" />{{ privacyText }}</p>
+      <div class="actions">
+        <button v-if="canLike" class="primary" type="button" @click="emit('to-list', current)"><Icon name="bookmark" />Сохранить</button>
+        <button
+          v-if="canLike"
+          class="post-like"
+          type="button"
+          :aria-label="current.liked ? 'Убрать лайк' : 'Лайк'"
+          :aria-pressed="current.liked"
+          @click="like"
+        ><Icon :name="current.liked ? 'heart-filled' : 'heart'" /><span>{{ current.like_count }}</span></button>
+        <button v-if="current.is_own && current.status === 'draft'" class="primary" type="button" @click="publish">Опубликовать</button>
+      </div>
     </template>
-    <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
   </section>
 </template>

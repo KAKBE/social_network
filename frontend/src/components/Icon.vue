@@ -6,6 +6,23 @@ defineProps({
 
 <template>
   <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+    <g v-if="name === 'search'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+    </g>
+    <path v-else-if="name === 'bell'" d="M18 8a6 6 0 0 0-12 0c0 8-2 8-2 9h16c0-1-2-1-2-9m-8 12a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <g v-else-if="name === 'feed'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <rect x="4" y="5" width="16" height="14" rx="3" /><path d="M8 10h8m-8 4h6" />
+    </g>
+    <path v-else-if="name === 'add'" d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <path v-else-if="name === 'minus'" d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <path v-else-if="name === 'loc'" d="m20 4-6.5 16-2.5-7-7-2.5L20 4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+    <path v-else-if="name === 'next'" d="m10 7 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <path v-else-if="name === 'back'" d="m14 7-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <g v-else-if="name === 'lock'" fill="none" stroke="currentColor" stroke-width="1.7">
+      <rect x="6" y="10" width="12" height="10" rx="2" /><path d="M9 10V7a3 3 0 0 1 6 0v3" />
+    </g>
+    <path v-else-if="name === 'leaf'" d="M19 4c-9 0-14 3-14 9a5 5 0 0 0 5 5c6 0 9-5 9-14ZM5 20l9-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <path v-else-if="name === 'cup'" d="M4 8h13v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8Zm13 1h2a2 2 0 0 1 0 4h-2M3 21h16M8 3v2m5-2v2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
     <path
       v-if="name === 'pin'"
       d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"

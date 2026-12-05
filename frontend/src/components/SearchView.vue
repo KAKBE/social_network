@@ -69,8 +69,8 @@ async function addFriend(username) {
 </script>
 
 <template>
-  <section class="page">
-    <h2>Поиск</h2>
+  <section class="page search-page">
+    <h1>Поиск друзей</h1>
     <form class="stack" @submit.prevent="search">
       <label>Имя или username <input v-model="query" autocapitalize="none" maxlength="50" required /></label>
       <button class="primary" :disabled="busy">Найти</button>

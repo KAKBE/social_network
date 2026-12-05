@@ -4,6 +4,9 @@ import Icon from "./Icon.vue";
 import { personMatches, resolvePerson } from "../feedList.js";
 
 const props = defineProps({
+  active: { type: Boolean, default: true },
+  mode: { type: String, default: "map" },
+  category: { type: String, default: "" },
   scope: { type: String, required: true },
   circle: { type: String, required: true },
   person: { type: String, default: "" },
@@ -12,7 +15,7 @@ const props = defineProps({
   summary: { type: String, required: true },
   empty: { type: String, required: true },
 });
-const emit = defineEmits(["change", "add", "opened"]);
+const emit = defineEmits(["change", "add", "opened", "category"]);
 
 const open = ref(false);
 const query = ref("");
@@ -86,6 +89,10 @@ function onKey(event) {
   if (event.key === "Escape") dismiss();
 }
 
+watch(() => props.active, (value) => {
+  if (!value) open.value = false;
+});
+
 watch(open, (value) => {
   if (!value) return;
   document.addEventListener("keydown", onKey);
@@ -101,6 +108,19 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
 <template>
   <div class="filter-dock">
+    <div class="filter-actions">
+      <template v-if="mode === 'map'">
+        <button v-for="chip in [{ id: '', label: 'Все места' }, { id: 'food', label: 'Еда и кофе' }, { id: 'walk', label: 'Прогулки' }]"
+          :key="chip.id" type="button" class="filter-choice" :class="{ active: category === chip.id }"
+          :aria-pressed="category === chip.id" @click="emit('category', chip.id)"
+        >{{ chip.label }}</button>
+      </template>
+      <template v-else>
+        <button class="filter-choice" type="button" @click="show"><Icon name="pin" />{{ city || "Все города" }}</button>
+        <button class="filter-choice" type="button" @click="show"><Icon name="filter" />{{ chosen?.displayName || "Все авторы" }}</button>
+      </template>
+      <button v-if="mode === 'map'" type="button" class="filter-launch" :class="{ custom }" aria-label="Фильтры" @click="show"><Icon name="filter" /></button>
+    </div>
     <div v-if="!open && (custom || empty !== 'posts')" class="filter-status">
       <button v-if="custom" type="button" class="filter-pill" @click="reset">
         <span>{{ summary }}</span>
@@ -119,10 +139,6 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
       <p v-else-if="empty === 'city'" class="filter-pill quiet">В этом городе рекомендаций нет</p>
       <p v-else-if="empty === 'none'" class="filter-pill quiet">Ничего не нашлось</p>
     </div>
-
-    <button type="button" class="filter-launch" :class="{ custom }" aria-label="Фильтры" @click="show">
-      <Icon name="filter" />
-    </button>
 
     <Teleport to="body">
       <Transition name="filter-sheet">
@@ -182,7 +198,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
             />
             <ul v-if="suggestions.length" class="person-suggest" role="listbox">
               <li v-for="item in suggestions" :key="item.username">
-                <button type="button" role="option" @mousedown.prevent="choose(item)">
+                <button type="button" role="option" @click="choose(item)">
                   <span>{{ item.displayName }}</span>
                   <span class="muted">@{{ item.username }}</span>
                 </button>

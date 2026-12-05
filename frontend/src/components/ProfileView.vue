@@ -5,6 +5,9 @@ import { PLACE_CATEGORIES } from "../categories.js";
 import { matchingGroup } from "../mapClusters.js";
 import { mutualLabel } from "../people.js";
 import { canOpenProfileMap, postsForChip } from "../profileMap.js";
+import Icon from "./Icon.vue";
+import profileMap from "../assets/figma/profile-map.svg";
+import CollectionCover from "./CollectionCover.vue";
 import CategoryTools from "./CategoryTools.vue";
 import FriendDirectory from "./FriendDirectory.vue";
 import FriendRail from "./FriendRail.vue";
@@ -16,13 +19,14 @@ import RecommendationCard from "./RecommendationCard.vue";
 const props = defineProps({
   publicId: { type: String, required: true },
   lists: { type: Array, required: true },
+  availablePosts: { type: Array, default: () => [] },
   config: { type: Object, required: true },
   active: { type: Boolean, default: true },
   incoming: { type: Array, default: () => [] },
   answerBusy: { type: Boolean, default: false },
   profileReload: { type: Number, default: 0 },
 });
-const emit = defineEmits(["back", "open", "edit", "open-profile", "to-list", "settings", "saved", "add", "show-on-map", "managed", "answer"]);
+const emit = defineEmits(["back", "open", "edit", "open-profile", "to-list", "settings", "saved", "add", "show-on-map", "managed", "answer", "collection", "search"]);
 
 const page = ref(null);
 const posts = ref([]);
@@ -69,6 +73,14 @@ const isCustom = computed(
 );
 const hasDrafts = computed(() => posts.value.some((post) => post.status === "draft"));
 const visiblePosts = computed(() => postsForChip(posts.value, chip.value));
+const coverPosts = computed(() => {
+  const records = new Map();
+  for (const post of [...posts.value, ...props.availablePosts]) {
+    const placeId = post.place?.id;
+    if (placeId && post.photos?.length && !records.has(placeId)) records.set(placeId, post);
+  }
+  return records;
+});
 const canMap = computed(() => canOpenProfileMap(posts.value, chip.value));
 const categoryPosts = computed(() => posts.value.filter((post) => post.category === chip.value));
 const categoryDraftCount = computed(() => categoryPosts.value.filter((post) => post.status === "draft").length);
@@ -431,7 +443,7 @@ async function addFromList(person) {
 
 <template>
   <section ref="root" class="page profile-page">
-    <button class="link" @click="leave">Назад</button>
+    <button class="back-control" type="button" @click="leave"><Icon name="back" />Назад</button>
     <p v-if="error" class="error">{{ error }}</p>
     <FriendDirectory
       v-if="friendsOpen"
@@ -445,6 +457,8 @@ async function addFromList(person) {
       @add="addFromList"
     />
     <template v-else-if="page && page.public_id === publicId">
+      <div class="profile-banner">
+      <div class="profile-banner-info">
       <header class="profile-head">
         <label v-if="page.is_self" class="face-button">
           <img v-if="ownFace" class="avatar profile-avatar" :src="ownFace" alt="Фото профиля" />
@@ -462,8 +476,8 @@ async function addFromList(person) {
         </div>
       </header>
       <div class="profile-actions">
-        <button v-if="page.is_self" class="link" @click="editing = !editing">{{ editing ? "Закрыть" : "Редактировать" }}</button>
-        <button v-if="page.is_self" class="link" @click="emit('settings')">Настройки</button>
+        <button v-if="page.is_self" type="button" @click="editing = !editing"><Icon name="pencil" />{{ editing ? "Закрыть" : "Редактировать" }}</button>
+        <button v-if="page.is_self" type="button" @click="emit('settings')">Настройки</button>
         <button v-if="page.relation === 'none'" class="primary" @click="addFriend">Добавить в друзья</button>
         <p v-if="page.relation === 'outgoing'" class="muted">Заявка отправлена</p>
         <div v-if="page.relation === 'incoming'" class="stack profile-answer">
@@ -478,6 +492,13 @@ async function addFromList(person) {
         </button>
       </div>
 
+      </div>
+      <button v-if="canMap" class="profile-map-preview" type="button" @click="showMap = true; root?.querySelector('#profile-recommendations')?.scrollIntoView({ block: 'start' })">
+        <img :src="profileMap" alt="" />
+        <span><Icon name="pin" />{{ page.is_self ? "Мои места" : "Места на карте" }}</span>
+      </button>
+      </div>
+
       <ProfileEditForm
         v-if="editing"
         :page="page"
@@ -486,16 +507,25 @@ async function addFromList(person) {
         @error="error = $event"
       />
 
-      <p v-if="page.friend_count !== null" class="profile-stats">
-        <button class="link" @click="openFriends">{{ page.friend_count }} друзей</button>
-      </p>
+      <section v-if="page.is_self" class="profile-collections">
+        <div class="section-head">
+          <h2>Мои подборки</h2>
+          <span class="collection-private"><Icon name="lock" />Только вам</span>
+        </div>
+        <div v-if="lists.length" class="collection-covers">
+          <CollectionCover
+            v-for="list in lists"
+            :key="list.id"
+            :collection="list"
+            :posts-by-place="coverPosts"
+            @open="emit('collection', $event)"
+          />
+        </div>
+        <button v-else type="button" class="primary" @click="emit('collection')"><Icon name="add" />Новая подборка</button>
+      </section>
 
-      <FriendRail v-if="shownFriends.length" :people="shownFriends" :faces="faces" @open="emit('open-profile', $event)" />
-      <div v-if="page.mutual_count" class="mutual">
-        <button class="link" @click="openMutual">{{ mutualLabel(page.mutual_count) }}</button>
-        <FriendRail :people="page.mutual" :faces="faces" @open="emit('open-profile', $event)" />
-      </div>
-
+      <div class="profile-columns">
+      <section id="profile-recommendations" class="profile-recommendations">
       <div class="section-head">
         <div class="section-title">
           <h2>Рекомендации</h2>
@@ -554,6 +584,7 @@ async function addFromList(person) {
       <p v-else-if="chip !== 'all' && chip !== 'drafts' && !visiblePosts.length" class="muted">
         В этой категории пока нет рекомендаций.
       </p>
+      <div v-if="showMap && canMap" class="embedded-map-area">
       <MapView
         v-if="showMap"
         :items="visiblePosts"
@@ -567,6 +598,7 @@ async function addFromList(person) {
       />
       <MapSheet
         v-if="active && showMap && mapGroup.length"
+        :own-profile="page.is_self"
         :items="mapGroup"
         :lists="lists"
         @close="mapGroup = []"
@@ -576,6 +608,7 @@ async function addFromList(person) {
         @to-list="emit('to-list', $event)"
         @show-on-map="showProfilePlace"
       />
+      </div>
       <template v-if="!showMap">
       <RecommendationCard
         v-for="item in visiblePosts"
@@ -591,6 +624,24 @@ async function addFromList(person) {
         @show-on-map="emit('show-on-map', $event)"
       />
       </template>
+      </section>
+      <aside class="profile-people">
+        <div class="section-head">
+          <h2>Друзья</h2>
+          <button v-if="page.is_self" type="button" @click="emit('search')"><Icon name="search" />Найти</button>
+        </div>
+      <p v-if="page.friend_count !== null" class="profile-stats">
+        <button class="link" @click="openFriends">{{ page.friend_count }} друзей</button>
+      </p>
+
+      <FriendRail v-if="shownFriends.length" :people="shownFriends" :faces="faces" @open="emit('open-profile', $event)" />
+      <div v-if="page.mutual_count" class="mutual">
+        <button class="link" @click="openMutual">{{ mutualLabel(page.mutual_count) }}</button>
+        <FriendRail :people="page.mutual" :faces="faces" @open="emit('open-profile', $event)" />
+      </div>
+
+      </aside>
+      </div>
     </template>
   </section>
 </template>

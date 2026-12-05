@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import L from "leaflet";
+import Icon from "./Icon.vue";
 import { api } from "../api.js";
 import { categoryChoices } from "../categories.js";
 
@@ -32,12 +33,13 @@ const files = ref([]);
 const extraCategories = ref([]);
 const choices = computed(() => categoryChoices(extraCategories.value));
 const listId = ref("");
-const draft = ref(false);
+const mapOpen = ref(false);
 const publishAt = ref("");
 
 const container = ref(null);
 let map = null;
 let pin = null;
+let addressRequest = 0;
 
 const pinIcon = L.divIcon({ className: "pin", iconSize: [18, 18], iconAnchor: [9, 9] });
 
@@ -61,13 +63,16 @@ function setPoint(lat, lon) {
 }
 
 async function showAddress(lat, lon) {
+  const request = ++addressRequest;
+  address.value = city.value = "";
   try {
     const response = await api.reverse(lat, lon);
-    if (response.address) {
+    if (request === addressRequest && response.address) {
       address.value = response.address;
       city.value = response.city || "";
     }
   } catch (error) {
+    if (request !== addressRequest) return;
     city.value = "";
     searchMessage.value = error.message;
   }
@@ -94,6 +99,7 @@ function onFiles(event) {
 }
 
 function choose(result) {
+  addressRequest += 1;
   address.value = result.display_name;
   city.value = result.city || "";
   if (!name.value) name.value = result.display_name.split(",")[0];
@@ -103,7 +109,9 @@ function choose(result) {
   pointCorrected.value = false;
 }
 
-async function publish() {
+async function publish(event) {
+  if (saving.value) return;
+  const draft = event.submitter?.value === "draft";
   error.value = "";
   if (!point.value) {
     error.value = "Выберите адрес или отметьте место на карте";
@@ -111,6 +119,9 @@ async function publish() {
   }
   saving.value = true;
   try {
+    const publication = !draft && publishAt.value ? new Date(publishAt.value).toISOString() : null;
+    const scheduled = Boolean(publication && Date.parse(publication) > Date.now());
+    const collectionId = listId.value ? Number(listId.value) : null;
     let rec = await api.createRecommendation({
       name: name.value.trim(),
       address: address.value,
@@ -122,17 +133,23 @@ async function publish() {
       visibility: visibility.value,
       category: category.value,
       audience: visibility.value === "allow" || visibility.value === "deny" ? audience.value : [],
-      draft: draft.value,
-      publish_at: !draft.value && publishAt.value ? new Date(publishAt.value).toISOString() : null,
-      list_id: listId.value ? Number(listId.value) : null,
+      draft,
+      publish_at: publication,
+      list_id: collectionId,
     });
-    for (const file of files.value) rec = await api.uploadRecommendationPhoto(rec.id, file);
+    let photoError = "";
+    try {
+      for (const file of files.value) rec = await api.uploadRecommendationPhoto(rec.id, file);
+    } catch (e) {
+      photoError = e.message;
+    }
+    addressRequest += 1;
     query.value = address.value = city.value = name.value = text.value = "";
     visibility.value = "friends";
     category.value = "";
     audience.value = [];
     files.value = [];
-    draft.value = false;
+    mapOpen.value = false;
     publishAt.value = "";
     listId.value = "";
     point.value = null;
@@ -140,7 +157,7 @@ async function publish() {
     pointCorrected.value = false;
     pin?.remove();
     pin = null;
-    emit("created", rec);
+    emit("created", rec, { photoError, scheduled, collectionId });
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -179,6 +196,12 @@ onMounted(() => {
 
 onBeforeUnmount(() => map?.remove());
 
+watch(mapOpen, async (isOpen) => {
+  if (!isOpen) return;
+  await nextTick();
+  map?.invalidateSize();
+});
+
 watch(
   () => props.active,
   (active) => {
@@ -192,10 +215,13 @@ watch(
 </script>
 
 <template>
-  <section class="page">
-    <h2>Новая рекомендация</h2>
+  <section class="page add-page">
+    <h1>Добавить место</h1>
+    <p class="page-intro">Поделитесь рекомендацией с друзьями</p>
+    <div class="editor-section address-fields">
+    <label for="place-address">Адрес</label>
     <form class="search" @submit.prevent="search">
-      <input v-model="query" placeholder="Адрес, например: Москва, Таллинская улица, 34" />
+      <input id="place-address" v-model="query" placeholder="Найдите адрес на карте" />
       <button :disabled="searching || query.trim().length < 3">Найти</button>
     </form>
     <p v-if="searchMessage" class="muted">{{ searchMessage }}</p>
@@ -204,27 +230,39 @@ watch(
         <button class="link" @click="choose(r)">{{ r.display_name }}</button>
       </li>
     </ul>
-    <p class="muted small">Или нажмите на карту, чтобы отметить место вручную.</p>
-    <div ref="container" class="mini-map"></div>
-    <p v-if="pointFromAddress" class="muted small">
+    <button class="manual-map-toggle" type="button" :aria-expanded="mapOpen" @click="mapOpen = !mapOpen"><Icon name="pin" />{{ mapOpen ? "Свернуть карту" : "Отметить на карте" }}</button>
+    <p v-if="point && !mapOpen" class="muted small">{{ address || "Точка отмечена" }}</p>
+    <div v-show="mapOpen" ref="container" class="mini-map"></div>
+    <p v-if="pointFromAddress && mapOpen" class="muted small">
       Точка найдена по адресу и может отличаться от места на сотни метров. Проверьте её и при необходимости нажмите на карту, чтобы поправить.
     </p>
-    <form class="stack" @submit.prevent="publish">
-      <label>Название <input v-model="name" maxlength="200" required /></label>
+    </div>
+    <form class="stack recommendation-editor" @submit.prevent="publish">
+      <div class="editor-section recommendation-info stack">
+      <label>Название <input v-model="name" maxlength="200" required placeholder="Как называется место?" /></label>
       <label>
         Рекомендация
-        <textarea v-model="text" rows="4" maxlength="2000" required placeholder="Чем место хорошо? Можно описать готовый план встречи."></textarea>
+        <textarea v-model="text" rows="2" maxlength="2000" required placeholder="Что стоит попробовать или посмотреть?"></textarea>
       </label>
+      <div class="editor-tools">
       <label>
         Категория
-        <select v-model="category">
+        <select v-model="category" aria-label="Категория">
           <option value="">Без категории</option>
           <option v-for="item in choices" :key="item.id" :value="item.id">{{ item.label }}</option>
         </select>
       </label>
+      <label class="photo-add"><Icon name="image" />Добавить фото (до 5)
+        <input class="file-hidden" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple @change="onFiles" />
+      </label>
+      </div>
+      <p v-if="files.length" class="muted small">Выбрано фото: {{ files.length }}</p>
+      </div>
+      <div class="editor-section stack">
+      <h2 class="editor-label"><Icon name="lock" />Кто увидит рекомендацию?</h2>
       <label>
         Кто видит
-        <select v-model="visibility">
+        <select v-model="visibility" aria-label="Кто видит">
           <option value="friends">Друзья</option>
           <option value="close">Близкие друзья</option>
           <option value="allow">Только выбранные друзья</option>
@@ -240,23 +278,20 @@ watch(
           {{ friend.display_name }} @{{ friend.username }}
         </label>
       </fieldset>
-      <label>
-        Избранное
-        <select v-model="listId">
-          <option value="">Не добавлять</option>
-          <option v-for="list in props.lists" :key="list.id" :value="String(list.id)">{{ list.title }}</option>
-        </select>
-      </label>
-      <label><input v-model="draft" type="checkbox" /> Сохранить как черновик</label>
-      <label v-if="!draft">
-        Опубликовать в
-        <input v-model="publishAt" type="datetime-local" />
-      </label>
-      <label>
-        Фото, до 5
-        <input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple @change="onFiles" />
-      </label>
-      <button class="primary" :disabled="saving">{{ draft ? "Сохранить черновик" : "Опубликовать" }}</button>
+      <details class="publish-options">
+        <summary>Параметры публикации</summary>
+        <label>
+          Избранное
+          <select v-model="listId" aria-label="Избранное">
+            <option value="">Не добавлять</option>
+            <option v-for="list in props.lists" :key="list.id" :value="String(list.id)">{{ list.title }}</option>
+          </select>
+        </label>
+        <label>Опубликовать в <input v-model="publishAt" type="datetime-local" /></label>
+      </details>
+      </div>
+      <div class="actions"><button type="submit" class="primary" :disabled="saving">Опубликовать</button>
+        <button type="submit" class="secondary" value="draft" :disabled="saving">В черновик</button></div>
       <p v-if="error" class="error">{{ error }}</p>
     </form>
   </section>

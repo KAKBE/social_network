@@ -62,20 +62,23 @@ onMounted(() => {
   document.addEventListener("pointerdown", onDocumentPointer);
 });
 watch(
-  () => props.item,
+  () => [props.item.id, props.item.photos?.[0]?.id].join(":"),
   () => {
     loadPhoto().catch(() => {});
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
+  photoGeneration += 1;
   document.removeEventListener("pointerdown", onDocumentPointer);
   releasePhoto();
 });
 </script>
 
 <template>
-  <article ref="root" class="card post-card" @click="openFromCard">
+  <article ref="root" class="card post-card" :class="{ 'has-photo': photoUrl }" @click="openFromCard">
+    <img v-if="photoUrl" class="place-photo" :src="photoUrl" alt="Фото места" />
+    <p v-if="categoryLabel(item.category)" class="card-category">{{ categoryLabel(item.category) }}</p>
     <header class="card-head">
       <div>
         <h3>
@@ -87,7 +90,6 @@ onBeforeUnmount(() => {
             {{ item.author.display_name }}
           </button>
           · {{ date }}
-          <template v-if="categoryLabel(item.category)"> · {{ categoryLabel(item.category) }}</template>
         </p>
       </div>
       <div class="card-tools">
@@ -107,7 +109,7 @@ onBeforeUnmount(() => {
           type="button"
           :aria-label="savedIn.length ? 'В избранном' : 'В избранное'"
           :aria-pressed="savedIn.length > 0"
-          @click="emit('to-list', item.place)"
+          @click="emit('to-list', item)"
         >
           <Icon :name="savedIn.length ? 'bookmark-filled' : 'bookmark'" />
         </button>
@@ -129,8 +131,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </header>
-    <img v-if="photoUrl" class="place-photo" :src="photoUrl" alt="Фото места" />
-    <p v-if="item.place.city" class="muted">{{ item.place.city }}</p>
+    <p v-if="item.place.address || item.place.city" class="card-address muted">{{ item.place.address || item.place.city }}</p>
     <p class="card-text">{{ item.text }}</p>
     <p v-if="savedIn.length" class="saved">Сохранено: {{ savedIn.join(", ") }}</p>
   </article>
