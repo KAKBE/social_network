@@ -1,0 +1,8 @@
+Build 4a5512f889230509c602b20a33fcab73fc40404e. Лёша и Аня друзья. stranger1 — друг Ани, прямой дружбы с Лёшей нет.
+Публикация 251: HTTP 201, visibility=friends
+lesha: лента HTTP 200, запись есть; карточка HTTP 200
+anya: лента HTTP 200, запись есть; карточка HTTP 200
+stranger1: лента HTTP 200, запись отсутствует; карточка HTTP 404
+Без сессии: GET /feed → HTTP 401
+Без сессии: GET /recommendations/251 → HTTP 401
+PASS

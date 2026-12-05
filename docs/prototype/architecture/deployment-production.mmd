@@ -1,0 +1,27 @@
+flowchart LR
+    browser["Браузер · Vue 3 и Leaflet"]
+    tiles["OpenStreetMap Tiles"]
+    geo["Nominatim"]
+
+    subgraph host["Production · один Linux-сервер"]
+        nginx["Nginx · домен и TLS"]
+        api["FastAPI / Uvicorn · systemd<br/>127.0.0.1:8000 · фронтенд и /api"]
+        worker["Воркер уведомлений · systemd"]
+        db[("PostgreSQL 16 · 127.0.0.1:5432")]
+        media[("Постоянный каталог загрузок")]
+        release["Версия приложения · код и frontend/dist"]
+    end
+
+    backups[("Закрытое хранилище резервных копий")]
+
+    browser -->|"HTTPS :443"| nginx
+    browser -->|"HTTPS · подложка"| tiles
+    nginx -->|"HTTP loopback :8000"| api
+    api -->|"HTTPS · геокодирование"| geo
+    api -->|"TCP loopback · данные и очередь"| db
+    worker -->|"TCP loopback · обработка очереди"| db
+    api -->|"Файловая система"| media
+    api -->|"Код и статическая сборка"| release
+    worker -->|"Код"| release
+    db -->|"pg_dump"| backups
+    media -->|"Архив файлов"| backups

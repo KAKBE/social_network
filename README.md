@@ -80,3 +80,11 @@ cd frontend; npm run lint; npm test; npm run build
 - `frontend/src` — интерфейс на Vue, рядом с модулями лежат их тесты `*.test.js`.
 - `checks` — скрипты проверок RAT: геокодирование и замеры скорости.
 - `docs` — документы курсового проекта.
+
+## Развёртывание в production
+
+Для пилотного окружения предусмотрен один Linux-сервер. Браузер обращается по HTTPS к Nginx, который передаёт запросы FastAPI на `127.0.0.1:8000`. FastAPI отдаёт собранный интерфейс и обслуживает API. FastAPI и отдельный воркер работают под systemd и подключаются к PostgreSQL по loopback. Каталог фотографий сохраняется между выкладками, база и фотографии резервируются во внешнее закрытое хранилище. Тайлы браузер загружает напрямую, к геокодеру обращается FastAPI.
+
+- [Инструкция для рабочего сервера](docs/operations/DEPLOYMENT_PROD.md)
+- [Диаграмма production](docs/prototype/architecture/deployment-production.mmd)
+- [Схема локального стенда для защиты](docs/prototype/architecture/deployment.mmd)
