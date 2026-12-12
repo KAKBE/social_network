@@ -4,13 +4,13 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.api.categories import category_is_known
 from app.api.deps import CurrentUser, DbSession
-from app.api.files import avatar_file, avatar_media_type
+from app.api.files import read_named
 from app.api.outputs import recommendation_outs, to_profile
 from app.models import CloseFriend, Friendship, Recommendation, User
 from app.schemas import FriendDirectoryItem, ProfileOut, RecommendationOut, UserSearchOut
@@ -141,9 +141,9 @@ def user_recommendations(
 
 
 @router.get("/users/{public_id}/avatar")
-def user_avatar(public_id: uuid.UUID, viewer: CurrentUser, session: DbSession) -> FileResponse:
+def user_avatar(public_id: uuid.UUID, viewer: CurrentUser, session: DbSession) -> Response:
     owner = session.scalar(select(User).where(User.public_id == public_id))
     if owner is None or not owner.avatar_path or not profile_visible(session, viewer, owner):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    path = avatar_file(owner.avatar_path)
-    return FileResponse(path, media_type=avatar_media_type(path))
+    data, media_type = read_named("avatars", owner.avatar_path)
+    return Response(content=data, media_type=media_type)

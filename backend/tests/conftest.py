@@ -4,6 +4,11 @@ import tempfile
 
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://posledu:posledu@localhost:5432/posledu_test")
 os.environ.setdefault("UPLOAD_DIR", os.path.join(tempfile.gettempdir(), "posledu-test-uploads"))
+# A developer .env may point at S3. Tests keep the disk and must not clear that bucket.
+os.environ["S3_BUCKET"] = ""
+os.environ["S3_ENDPOINT"] = ""
+os.environ["S3_ACCESS_KEY"] = ""
+os.environ["S3_SECRET_KEY"] = ""
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Imported after DATABASE_URL and sys.path are set: app.db reads the URL at import time.

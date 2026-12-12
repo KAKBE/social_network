@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
-from fastapi.responses import FileResponse
 from sqlalchemy import delete, exists, func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -14,10 +13,11 @@ from app.api.deps import CurrentUser, DbSession
 from app.api.files import (
     MAX_RECOMMENDATION_PHOTOS,
     PHOTO_SUFFIXES,
-    avatar_media_type,
-    photo_dir,
+    commit_named,
+    read_named,
+    remove_named,
     remove_photo_file,
-    stored_photo,
+    save_named,
 )
 from app.api.lists import owned_list, saved_place_item
 from app.api.outputs import recommendation_outs
@@ -216,9 +216,9 @@ async def add_recommendation_photo(
     except ImageRejected as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     name = f"{secrets.token_hex(16)}.{extension}"
-    (photo_dir() / name).write_bytes(data)
+    save_named("recommendations", name, data)
     session.add(RecommendationPhoto(recommendation_id=row.id, stored_name=name, position=int(count)))
-    session.commit()
+    commit_named(session, "recommendations", name)
     return recommendation_outs(session, user.id, [row])[0]
 
 
@@ -245,24 +245,24 @@ async def replace_recommendation_photo(
     except ImageRejected as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     name = f"{secrets.token_hex(16)}.{extension}"
-    (photo_dir() / name).write_bytes(data)
+    save_named("recommendations", name, data)
     previous = photo.stored_name
     photo.stored_name = name
-    session.commit()
-    remove_photo_file(previous)
+    commit_named(session, "recommendations", name)
+    remove_named("recommendations", previous)
     return recommendation_outs(session, user.id, [row])[0]
 
 
 @router.get("/recommendations/{recommendation_id}/photos/{photo_id}")
 def recommendation_photo(
     recommendation_id: int, photo_id: int, user: CurrentUser, session: DbSession
-) -> FileResponse:
+) -> Response:
     readable_recommendation(session, recommendation_id, user)
     photo = session.get(RecommendationPhoto, photo_id)
     if photo is None or photo.recommendation_id != recommendation_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    path = stored_photo(photo.stored_name)
-    return FileResponse(path, media_type=avatar_media_type(path), headers={"Cache-Control": "no-store"})
+    data, media_type = read_named("recommendations", photo.stored_name)
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 def audience_friends(session: Session, user: User, usernames: list[str]) -> list[User]:

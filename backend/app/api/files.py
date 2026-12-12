@@ -1,62 +1,53 @@
-"""Avatar and recommendation photo files in the upload directory."""
+"""Avatar and recommendation photo files.
 
-from pathlib import Path
+Callers keep using folder names and stored file names. This module turns them
+into storage keys and into HTTP errors.
+"""
 
 from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
 
-from app.config import settings
-
-
-def avatar_dir() -> Path:
-    path = Path(settings.upload_dir) / "avatars"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def avatar_file(name: str) -> Path:
-    if "/" in name or "\\" in name or ".." in name:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    directory = avatar_dir().resolve()
-    path = (directory / name).resolve()
-    if path.parent != directory or not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    return path
-
-
-def avatar_media_type(path: Path) -> str:
-    if path.suffix == ".png":
-        return "image/png"
-    if path.suffix == ".webp":
-        return "image/webp"
-    return "image/jpeg"
-
-
-def remove_photo_file(name: str) -> None:
-    if "/" in name or "\\" in name or ".." in name:
-        return
-    directory = photo_dir().resolve()
-    path = (directory / name).resolve()
-    if path.parent == directory and path.is_file():
-        path.unlink()
-
+from app.storage import StorageNotFound, StorageUnavailable, get_storage, media_type_for, object_key
 
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
-
-
 MAX_RECOMMENDATION_PHOTOS = 5
 
 
-def photo_dir() -> Path:
-    path = Path(settings.upload_dir) / "recommendations"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+def save_named(folder: str, name: str, data: bytes) -> None:
+    try:
+        get_storage().put(object_key(folder, name), data, media_type_for(name))
+    except StorageUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Хранилище фотографий недоступно") from exc
 
 
-def stored_photo(name: str) -> Path:
-    if "/" in name or "\\" in name or ".." in name:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    directory = photo_dir().resolve()
-    path = (directory / name).resolve()
-    if path.parent != directory or not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    return path
+def read_named(folder: str, name: str) -> tuple[bytes, str]:
+    try:
+        return get_storage().get(object_key(folder, name))
+    except StorageNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет") from exc
+    except StorageUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Хранилище фотографий недоступно") from exc
+
+
+def remove_named(folder: str, name: str) -> None:
+    """Drop a file after the database commit. A storage outage leaves an unreferenced object."""
+    if not name:
+        return
+    try:
+        get_storage().delete(object_key(folder, name))
+    except (StorageNotFound, StorageUnavailable):
+        return
+
+
+def commit_named(session: Session, folder: str, name: str) -> None:
+    """Commit the row that points at name. If the commit fails, remove the object just written."""
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        remove_named(folder, name)
+        raise
+
+
+def remove_photo_file(name: str) -> None:
+    remove_named("recommendations", name)

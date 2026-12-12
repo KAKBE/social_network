@@ -5,6 +5,7 @@ __pycache__/
 node_modules/
 frontend/dist/
 .env
+docs/operations/ЗАЩИТА_S3.md
 checks/geocode_cache.json
 checks/geocode_yandex_raw.json
 uploads/

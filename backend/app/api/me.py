@@ -4,12 +4,12 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentAuth, CurrentUser, DbSession
-from app.api.files import avatar_dir, avatar_file, avatar_media_type
+from app.api.files import commit_named, read_named, remove_named, save_named
 from app.api.outputs import to_me
 from app.images import MAX_BYTES, ImageRejected, inspect_image
 from app.models import AuthSession, User
@@ -64,18 +64,18 @@ async def upload_avatar(
     except ImageRejected as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     name = f"{secrets.token_hex(16)}.{extension}"
-    (avatar_dir() / name).write_bytes(data)
+    save_named("avatars", name, data)
     previous = user.avatar_path
     user.avatar_path = name
-    session.commit()
+    commit_named(session, "avatars", name)
     if previous:
-        (avatar_dir() / previous).unlink(missing_ok=True)
+        remove_named("avatars", previous)
     return to_me(user)
 
 
 @router.get("/me/avatar")
-def my_avatar(user: CurrentUser) -> FileResponse:
+def my_avatar(user: CurrentUser) -> Response:
     if not user.avatar_path:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Фото нет")
-    path = avatar_file(user.avatar_path)
-    return FileResponse(path, media_type=avatar_media_type(path))
+    data, media_type = read_named("avatars", user.avatar_path)
+    return Response(content=data, media_type=media_type)

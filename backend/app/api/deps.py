@@ -4,7 +4,8 @@ import ipaddress
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -18,10 +19,19 @@ def session_cutoff():
     return utcnow() - timedelta(days=settings.session_ttl_days)
 
 
-def current_auth(session: DbSession, authorization: Annotated[str | None, Header()] = None) -> AuthSession:
-    if not authorization or not authorization.startswith("Bearer "):
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="Токен из ответа POST /api/auth/login. Вставляйте только сам токен, без слова Bearer.",
+)
+
+
+def current_auth(
+    session: DbSession,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> AuthSession:
+    if credentials is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нужен вход")
-    auth = session.get(AuthSession, authorization.removeprefix("Bearer "))
+    auth = session.get(AuthSession, credentials.credentials.strip())
     if auth is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия не найдена")
     if auth.created_at <= session_cutoff():

@@ -16,6 +16,15 @@ services:
       timeout: 3s
       retries: 30
 
+  # Local S3 for the photo scenario. The API keeps using the disk until S3_BUCKET is set.
+  s3:
+    image: adobe/s3mock:latest
+    profiles: ["s3"]
+    ports:
+      - "9090:9090"
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: posledu-photos
+
   # Separate from the API. The URL is fixed: a host DATABASE_URL must not redirect this process.
   worker:
     build: ./backend

@@ -66,9 +66,15 @@ cd frontend; npm run lint; npm test; npm run build
 | `TILE_URL`, `TILE_ATTRIBUTION` | тайлы и подпись OpenStreetMap |
 | `GEOCODER_URL`, `GEOCODER_USER_AGENT` | Nominatim |
 | `GEOCODER_MIN_INTERVAL_S` | 1.0, пауза между запросами к геокодеру |
-| `UPLOAD_DIR` | `uploads/` в корне репозитория |
+| `UPLOAD_DIR` | `uploads/` в корне репозитория. Используется, пока `S3_BUCKET` пустой |
+| `S3_BUCKET` | пусто: фото остаются в `UPLOAD_DIR`. Имя бакета переключает аватары и фото рекомендаций в приватный S3 |
+| `S3_ENDPOINT` | пусто для AWS. Локальный бакет: `docker compose --profile s3 up -d`, адрес `http://127.0.0.1:9090`, имя `posledu-photos`. Корневой `.env` заполняет только те переменные, которых ещё нет в окружении |
+| `S3_REGION` | пусто, тогда `us-east-1`. Для другого региона укажите его |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | обязательны, если задан `S3_BUCKET`. Достаточно чтения, записи и удаления объектов. Создание отсутствующего бакета при старте дополнительно требует `s3:ListBucket` и `s3:CreateBucket` |
 | `FRONTEND_DIST` | `frontend/dist`, собранный интерфейс |
 | `NOTIFY_LEASE_SECONDS` | 30, сколько воркер держит задание уведомлений |
+
+Уже лежащие в `UPLOAD_DIR` фото сами в бакет не переезжают. После настройки переменных скопируйте их один раз из каталога `backend`: `..\.venv\Scripts\python -m app.storage`. Повторный запуск не затирает объекты, которые уже есть в бакете. Пока переменные не заданы, команда завершается и ничего не копирует.
 
 Схема базы меняется только миграциями в `backend/migrations/versions`. Сервер не стартует, если база отстаёт от последней миграции: запустите `python -m app.seed` или `alembic upgrade head` в `backend/`.
 

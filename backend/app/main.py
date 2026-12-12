@@ -7,8 +7,10 @@ from fastapi.staticfiles import StaticFiles
 from app.api import router
 from app.config import settings
 from app.migrations import assert_schema_current
+from app.storage import get_storage
 
 assert_schema_current()
+get_storage()
 
 app = FastAPI(title="По Следу — рабочий образец")
 

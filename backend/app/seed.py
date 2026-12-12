@@ -8,14 +8,12 @@ sign in with them.
 
 import random
 import secrets
-import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.db import Base, SessionLocal, engine
 from app.migrations import upgrade_to_head
 from app.models import (
@@ -30,6 +28,7 @@ from app.models import (
 )
 from app.security import hash_password
 from app.seed_venues import VENUES
+from app.storage import get_storage, object_key
 
 DEMO_PASSWORD = "demo1234"
 # login, display name, surname, bio
@@ -106,7 +105,7 @@ def add_user(session: Session, username: str, display_name: str, surname: str, b
     avatar = AVATAR_ROOT / f"{username}.jpg"
     if avatar.is_file():
         stored_name = f"{secrets.token_hex(16)}.jpg"
-        (avatar_directory() / stored_name).write_bytes(avatar.read_bytes())
+        get_storage().put(object_key("avatars", stored_name), avatar.read_bytes(), "image/jpeg")
         user.avatar_path = stored_name
     return user
 
@@ -115,26 +114,10 @@ def befriend(session: Session, a: User, b: User) -> None:
     session.add_all([Friendship(user_id=a.id, friend_id=b.id), Friendship(user_id=b.id, friend_id=a.id)])
 
 
-def upload_directory(kind: str) -> Path:
-    path = Path(settings.upload_dir) / kind
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def avatar_directory() -> Path:
-    return upload_directory("avatars")
-
-
-def photo_directory() -> Path:
-    return upload_directory("recommendations")
-
-
 def clear_seed_photos() -> None:
-    for kind in ("recommendations", "avatars"):
-        directory = Path(settings.upload_dir) / kind
-        if directory.exists():
-            shutil.rmtree(directory)
-        directory.mkdir(parents=True, exist_ok=True)
+    store = get_storage()
+    for folder in ("recommendations", "avatars"):
+        store.clear(folder)
 
 
 def author_post_counts() -> list[int]:
@@ -252,7 +235,7 @@ def add_recommendations(
     session: Session, rng: random.Random, author: User, slots: list[tuple[int, int]]
 ) -> None:
     now = datetime.now(UTC)
-    directory = photo_directory()
+    store = get_storage()
     for offset, (venue_index, text_index) in enumerate(slots):
         venue = VENUES[venue_index]
         place = Place(
@@ -285,7 +268,7 @@ def add_recommendations(
         session.flush()
         stored_name = f"{secrets.token_hex(16)}.jpg"
         photo_name = venue["photos"][text_index]
-        (directory / stored_name).write_bytes((PHOTO_ROOT / photo_name).read_bytes())
+        store.put(object_key("recommendations", stored_name), (PHOTO_ROOT / photo_name).read_bytes(), "image/jpeg")
         session.add(RecommendationPhoto(recommendation_id=recommendation.id, stored_name=stored_name, position=0))
 
 
